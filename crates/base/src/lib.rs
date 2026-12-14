@@ -142,7 +142,10 @@ pub use grid_layout::{
 pub use history::History;
 pub use hover_card::{HoverCard, HoverCardState};
 pub use index_path::IndexPath;
-pub use input::{Editor, Input, InputBase, InputStyles, Textarea};
+pub use input::{
+    CursorBlink, Editor, Input, InputBase, InputStyles, SmoothCaretSettings, Textarea,
+    set_smooth_caret, smooth_caret_settings,
+};
 pub use layout_direction::{LayoutDirection, LogicalStyledExt};
 pub use link::{Link, LinkStyles};
 pub use list_settings::ListSettings;

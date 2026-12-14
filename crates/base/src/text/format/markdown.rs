@@ -26,7 +26,7 @@ use crate::text::{
 /// text being parsed often comes from outside the app, so the panic must not
 /// take the app down. Nothing the parser holds outlives the call. Returns
 /// `None` when the parser panicked.
-fn to_mdast(source: &str, options: &ParseOptions) -> Option<Result<Node, SharedString>> {
+pub(crate) fn to_mdast(source: &str, options: &ParseOptions) -> Option<Result<Node, SharedString>> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         markdown::to_mdast(source, options)
     }))

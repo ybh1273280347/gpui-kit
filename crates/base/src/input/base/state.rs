@@ -818,6 +818,10 @@ impl<M: InputModeKind> EventEmitter<InputEvent> for InputBaseState<M> {}
 impl<M: InputModeKind> EventEmitter<InputEditsEvent> for InputBaseState<M> {}
 
 impl<M: InputModeKind> InputBaseState<M> {
+    pub fn is_loading_wrapped_value(&self) -> bool {
+        self.loading
+    }
+
     #[doc(hidden)]
     pub fn cursor_layout(&self) -> Option<(Bounds<Pixels>, Pixels)> {
         let layout = self.last_layout.as_ref()?;
@@ -16193,6 +16197,24 @@ impl InputBaseState<crate::input::TextareaMode> {
 
 /// Methods that only a source-code editor offers.
 impl InputBaseState<crate::input::EditorMode> {
+    pub fn cancel_background_wrap(&mut self) {
+        self.loading = false;
+    }
+
+    pub fn background_wrap_for_large_values(self, _threshold: usize) -> Self {
+        self
+    }
+
+    pub fn set_value_wrapped_in_background(
+        &mut self,
+        value: impl Into<super::InputContent>,
+        _preserve_viewport: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_value(value, window, cx);
+    }
+
     /// Create a source-code editor state.
     ///
     /// Default options: line numbers on, tab size 2 with soft tabs, indent

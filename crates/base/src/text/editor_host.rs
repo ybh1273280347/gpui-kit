@@ -47,6 +47,15 @@ pub use super::node::{
     LinkMark, Paragraph, Span, Table, TextMark, TextScript,
 };
 
+/// Parses Markdown into the AST used by host indexing and citation paths.
+pub fn parse_mdast(
+    source: &str,
+    options: &::markdown::ParseOptions,
+) -> Result<::markdown::mdast::Node, SharedString> {
+    markdown::to_mdast(source, options)
+        .ok_or_else(|| SharedString::from("markdown parser returned no AST"))?
+}
+
 /// Parses Markdown with the parser [`TextView`](super::TextView) uses,
 /// including the given extensions, into the block tree.
 pub fn parse_markdown(

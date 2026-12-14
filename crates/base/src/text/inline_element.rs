@@ -24,6 +24,17 @@ impl InlineElement {
         self.baseline = Some(baseline);
         self
     }
+
+    pub fn with_size(self, _size: gpui::Size<Pixels>) -> Self {
+        self
+    }
+
+    pub fn with_fit_to_width(
+        self,
+        _fit: impl Fn(Pixels) -> Option<InlineElement> + 'static,
+    ) -> Self {
+        self
+    }
 }
 
 /// Inherited typography for a format-independent inline renderer.

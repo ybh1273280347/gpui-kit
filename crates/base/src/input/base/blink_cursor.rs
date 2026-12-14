@@ -72,6 +72,24 @@ impl Default for CursorBlink {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SmoothCaretSettings {
+    pub enabled: bool,
+    pub accent: Option<gpui::Hsla>,
+}
+
+impl gpui::Global for SmoothCaretSettings {}
+
+pub fn set_smooth_caret(enabled: bool, accent: Option<gpui::Hsla>, cx: &mut App) {
+    *cx.default_global::<SmoothCaretSettings>() = SmoothCaretSettings { enabled, accent };
+}
+
+pub fn smooth_caret_settings(cx: &App) -> SmoothCaretSettings {
+    cx.try_global::<SmoothCaretSettings>()
+        .copied()
+        .unwrap_or_default()
+}
+
 fn cursor_blink(cx: &App) -> CursorBlink {
     cx.try_global::<crate::Theme>()
         .map(|theme| theme.cursor_blink)

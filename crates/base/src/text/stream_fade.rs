@@ -42,6 +42,18 @@ impl Default for TextViewMotion {
 }
 
 impl TextViewMotion {
+    pub fn with_blur_in(self, _enabled: bool) -> Self {
+        self
+    }
+
+    pub fn with_code_decode(self, _enabled: bool) -> Self {
+        self
+    }
+
+    pub fn with_reduced_motion_fade(self, _duration: Duration) -> Self {
+        self
+    }
+
     /// How long the text an update appends takes to reach full color.
     pub fn with_stream_fade(mut self, duration: Duration) -> Self {
         self.stream_fade = duration;
