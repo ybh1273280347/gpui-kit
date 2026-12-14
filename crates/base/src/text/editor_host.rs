@@ -204,6 +204,26 @@ impl FlowPosition {
         }
     }
 
+    /// Builds a flow position from an external editor's lightweight block index.
+    pub fn from_prev(
+        is_first: bool,
+        is_last: bool,
+        previous_heading: Option<u8>,
+        previous_rule: bool,
+    ) -> Self {
+        Self {
+            is_first,
+            is_last,
+            prev: if previous_rule {
+                PrevBlock::Rule
+            } else if let Some(level) = previous_heading {
+                PrevBlock::Heading(level)
+            } else {
+                PrevBlock::Other
+            },
+        }
+    }
+
     /// Overrides whether the block opens its flow, e.g. for a chunk of a
     /// long list rendered as a list of its own.
     pub fn first(mut self, is_first: bool) -> Self {
@@ -736,6 +756,14 @@ impl LeafGeometry {
     pub fn atom_at(&self, at: Point<Pixels>) -> Option<Range<usize>> {
         self.pieces.iter().find_map(|piece| match piece {
             Piece::Atom { range, bounds } if bounds.contains(&at) => Some(range.clone()),
+            _ => None,
+        })
+    }
+
+    /// The bounds of the inline atom beginning at `start`, if any.
+    pub fn atom_bounds(&self, start: usize) -> Option<Bounds<Pixels>> {
+        self.pieces.iter().find_map(|piece| match piece {
+            Piece::Atom { range, bounds } if range.start == start => Some(*bounds),
             _ => None,
         })
     }

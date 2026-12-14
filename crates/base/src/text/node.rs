@@ -859,6 +859,8 @@ pub struct TextMark {
     pub strikethrough: bool,
     pub underline: bool,
     pub code: bool,
+    /// Foreground color supplied by an external editor host.
+    pub color: Option<Hsla>,
     /// Highlight (`<mark>`) the text with this background color.
     ///
     /// `None` means the text is not highlighted.
@@ -890,6 +892,11 @@ impl TextMark {
 
     pub fn code(mut self) -> Self {
         self.code = true;
+        self
+    }
+
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
         self
     }
 
@@ -3157,6 +3164,9 @@ pub(crate) fn mark_highlight(mark: &TextMark, node_cx: &NodeContext, cx: &App) -
         if color.a > 0.0 {
             highlight.color = Some(mark_text_color(color, cx.theme().tokens.colors.background));
         }
+    }
+    if let Some(color) = mark.color {
+        highlight.color = Some(color);
     }
     let font_size_scale = match (mark.code, mark.script) {
         (true, Some(_)) => Some(0.875 * 0.75),
