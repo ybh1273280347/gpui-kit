@@ -13,7 +13,12 @@ use markdown::{
 
 use crate::text::{
     document::ParsedDocument,
-    markdown_ext::MarkdownParseContext,
+    markdown_ext::{
+        FOLD_CALLOUT_HEADER_PREFIX, FOLD_CALLOUT_PLAIN_PREFIX, FOLD_CALLOUT_TITLED_PREFIX,
+        FOLD_DETAILS_HEADER_NO_BODY, FOLD_DETAILS_HEADER_WITH_BODY, FOLD_DETAILS_NO_SUMMARY,
+        FOLD_DETAILS_TITLE_SURFACE, FOLD_DETAILS_WITH_SUMMARY, FOLD_TITLE_SURFACE,
+        MarkdownParseContext,
+    },
     node::{
         self, BlockNode, CodeBlock, ImageNode, InlineNode, LinkMark, NodeContext, Paragraph,
         SourceSegment, Span, Table, TableRow, TextMark,
@@ -1645,45 +1650,7 @@ fn ast_to_document(source: &str, mut root: mdast::Node, cx: &mut NodeContext) ->
         _ => panic!("expected root node"),
     };
 
-    let has_surfaces = cx.markdown_extensions.has_block_surfaces();
-    // The `align` of each `<div>` an HTML block opened and a later one
-    // closes, as in a README's `<div align="center">`, a blank line, Markdown,
-    // then `</div>`. The Markdown between them is aligned as in a browser.
-    let mut open_divs: Vec<Option<TextAlign>> = vec![];
-    let mut blocks = root
-        .children
-        .into_iter()
-        .map(|node| {
-            let div = html_block_div(&node);
-            let align = open_divs.iter().rev().find_map(|align| *align);
-            let block = match node {
-                Node::Blockquote(quote) if has_surfaces => blockquote_to_node(source, quote, cx),
-                node => ast_to_node(source, node, cx),
-            };
-            match div {
-                Some(HtmlBlockDiv::Open(align)) => {
-                    open_divs.push(align);
-                    block
-                }
-                Some(HtmlBlockDiv::Close) => {
-                    open_divs.pop();
-                    block
-                }
-                None => match align {
-                    Some(align) => {
-                        let span = block.span();
-                        BlockNode::Root {
-                            children: vec![block],
-                            align: Some(align),
-                            indent: false,
-                            span,
-                        }
-                    }
-                    None => block,
-                },
-            }
-        })
-        .collect::<Vec<_>>();
+    let mut blocks = convert_blocks(source, root.children, cx);
     let footnotes = defines_footnotes.then(|| {
         blocks.extend(footnote_list(source, cx));
         Arc::new(std::mem::take(&mut cx.footnotes).targets(cx.offset))
@@ -1695,26 +1662,550 @@ fn ast_to_document(source: &str, mut root: mdast::Node, cx: &mut NodeContext) ->
     }
 }
 
+struct OpenDetails {
+    summary: Option<BlockNode>,
+    body: Vec<BlockNode>,
+    start_span: Option<Span>,
+}
+
+fn convert_blocks(source: &str, nodes: Vec<Node>, cx: &mut NodeContext) -> Vec<BlockNode> {
+    let has_surfaces = cx.markdown_extensions.has_block_surfaces();
+    let has_fold_surfaces = cx.markdown_extensions.has_fold_surfaces();
+    // The `align` of each `<div>` an HTML block opened and a later one
+    // closes, as in a README's `<div align="center">`, a blank line, Markdown,
+    // then `</div>`. The Markdown between them is aligned as in a browser.
+    let mut open_divs: Vec<Option<TextAlign>> = vec![];
+    let mut open_details: Vec<OpenDetails> = vec![];
+    let mut blocks = Vec::with_capacity(nodes.len());
+
+    let push_block = |blocks: &mut Vec<BlockNode>,
+                      open_details: &mut Vec<OpenDetails>,
+                      block: BlockNode| {
+        if let Some(detail) = open_details.last_mut() {
+            detail.body.push(block);
+        } else {
+            blocks.push(block);
+        }
+    };
+
+    for node in nodes {
+        if has_fold_surfaces
+            && let Node::Html(ref html) = node
+            && handle_details_html(html, &mut open_details, &mut blocks, cx)
+        {
+            continue;
+        }
+        let div = html_block_div(&node);
+        let align = open_divs.iter().rev().find_map(|align| *align);
+        let block = match node {
+            Node::Blockquote(quote) if has_surfaces => blockquote_to_node(source, quote, cx),
+            node => ast_to_node(source, node, cx),
+        };
+        match div {
+            Some(HtmlBlockDiv::Open(align)) => {
+                open_divs.push(align);
+                push_block(&mut blocks, &mut open_details, block);
+            }
+            Some(HtmlBlockDiv::Close) => {
+                open_divs.pop();
+                push_block(&mut blocks, &mut open_details, block);
+            }
+            None => {
+                let block = match align {
+                    Some(align) => {
+                        let span = block.span();
+                        BlockNode::Root {
+                            children: vec![block],
+                            align: Some(align),
+                            indent: false,
+                            span,
+                        }
+                    }
+                    None => block,
+                };
+                push_block(&mut blocks, &mut open_details, block);
+            }
+        }
+    }
+
+    while let Some(detail) = open_details.pop() {
+        let surface = build_details_surface(detail.summary, detail.body, detail.start_span);
+        push_block(&mut blocks, &mut open_details, surface);
+    }
+
+    blocks
+}
+
+fn find_tag_open_ci(haystack: &str, tag_name: &str) -> Option<(usize, usize)> {
+    let bytes = haystack.as_bytes();
+    let needle = tag_name.as_bytes();
+    let mut i = 0;
+    while i + 1 + needle.len() < bytes.len() {
+        if bytes[i] == b'<'
+            && bytes[i + 1..i + 1 + needle.len()].eq_ignore_ascii_case(needle)
+        {
+            let after = i + 1 + needle.len();
+            if matches!(bytes[after], b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/')
+                && let Some(rel_end) = haystack[after..].find('>')
+            {
+                return Some((i, after + rel_end + 1));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_tag_close_ci(haystack: &str, tag_name: &str) -> Option<(usize, usize)> {
+    let bytes = haystack.as_bytes();
+    let needle = tag_name.as_bytes();
+    let mut i = 0;
+    while i + 2 + needle.len() < bytes.len() {
+        if bytes[i] == b'<'
+            && bytes[i + 1] == b'/'
+            && bytes[i + 2..i + 2 + needle.len()].eq_ignore_ascii_case(needle)
+        {
+            let after = i + 2 + needle.len();
+            let mut j = after;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'>' {
+                return Some((i, j + 1));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn rfind_tag_close_ci(haystack: &str, tag_name: &str) -> Option<(usize, usize)> {
+    let mut offset = 0;
+    let mut last = None;
+    while let Some((start, end)) = find_tag_close_ci(&haystack[offset..], tag_name) {
+        last = Some((offset + start, offset + end));
+        offset += end;
+    }
+    last
+}
+
+fn extract_summary(fragment: &str) -> (Option<String>, String) {
+    let Some((open_start, open_end)) = find_tag_open_ci(fragment, "summary") else {
+        return (None, fragment.to_string());
+    };
+    let Some((close_rel_start, close_rel_end)) = find_tag_close_ci(&fragment[open_end..], "summary")
+    else {
+        return (None, fragment.to_string());
+    };
+    let close_start = open_end + close_rel_start;
+    let close_end = open_end + close_rel_end;
+    let summary = fragment[open_end..close_start].trim().to_string();
+    let mut rest = String::with_capacity(fragment.len());
+    rest.push_str(&fragment[..open_start]);
+    rest.push_str(&fragment[close_end..]);
+    (Some(summary), rest)
+}
+
+fn parse_markdown_fragment(source: &str, cx: &NodeContext) -> Vec<BlockNode> {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut sub_cx = NodeContext {
+        offset: 0,
+        link_refs: cx.link_refs.clone(),
+        markdown_extensions: cx.markdown_extensions.clone(),
+        ..NodeContext::default()
+    };
+    parse(trimmed, &mut sub_cx)
+        .map(|doc| (*doc.blocks).clone())
+        .unwrap_or_default()
+}
+
+fn parse_summary_node(summary: &str, cx: &NodeContext) -> Option<BlockNode> {
+    let blocks = parse_markdown_fragment(summary, cx);
+    match blocks.len() {
+        0 => None,
+        1 => blocks.into_iter().next(),
+        _ => Some(BlockNode::Root {
+            children: blocks,
+            align: None,
+            indent: false,
+            span: None,
+        }),
+    }
+}
+
+fn build_details_surface(
+    summary: Option<BlockNode>,
+    body: Vec<BlockNode>,
+    span: Option<Span>,
+) -> BlockNode {
+    let has_body = !body.is_empty();
+    let mut children = Vec::with_capacity(body.len() + 1);
+    let surface_name = if let Some(summary_node) = summary {
+        let summary_span = summary_node.span();
+        let header_name = if has_body {
+            FOLD_DETAILS_HEADER_WITH_BODY
+        } else {
+            FOLD_DETAILS_HEADER_NO_BODY
+        };
+        let title_wrap = BlockNode::Surface {
+            name: FOLD_DETAILS_TITLE_SURFACE.into(),
+            children: vec![summary_node],
+            span: summary_span,
+        };
+        children.push(BlockNode::Surface {
+            name: header_name.into(),
+            children: vec![title_wrap],
+            span: summary_span,
+        });
+        FOLD_DETAILS_WITH_SUMMARY
+    } else {
+        FOLD_DETAILS_NO_SUMMARY
+    };
+    children.extend(body);
+    BlockNode::Surface {
+        name: surface_name.into(),
+        children,
+        span,
+    }
+}
+
+fn handle_details_html(
+    html: &mdast::Html,
+    open_details: &mut Vec<OpenDetails>,
+    blocks: &mut Vec<BlockNode>,
+    cx: &NodeContext,
+) -> bool {
+    let value = html.value.as_str();
+    let span = new_span(html.position.clone(), cx);
+    let open_tag = find_tag_open_ci(value, "details");
+    let close_tag = rfind_tag_close_ci(value, "details");
+
+    // Single HTML block containing `<details>...</details>`.
+    if let (Some((_open_start, open_end)), Some((close_start, _close_end))) = (open_tag, close_tag)
+        && close_start >= open_end
+    {
+        let inner = &value[open_end..close_start];
+        let (summary_text, body_text) = extract_summary(inner);
+        let summary = summary_text
+            .as_deref()
+            .and_then(|s| parse_summary_node(s, cx));
+        let body = parse_markdown_fragment(&body_text, cx);
+        let surface = build_details_surface(summary, body, span);
+        if let Some(parent) = open_details.last_mut() {
+            parent.body.push(surface);
+        } else {
+            blocks.push(surface);
+        }
+        return true;
+    }
+
+    // Opening `<details>` without a closing tag in the same HTML block.
+    if let Some((_open_start, open_end)) = open_tag {
+        let rest = &value[open_end..];
+        let (summary_text, body_text) = extract_summary(rest);
+        let summary = summary_text
+            .as_deref()
+            .and_then(|s| parse_summary_node(s, cx));
+        let body = parse_markdown_fragment(&body_text, cx);
+        open_details.push(OpenDetails {
+            summary,
+            body,
+            start_span: span,
+        });
+        return true;
+    }
+
+    // Closing `</details>` for an open block.
+    if let Some((close_start, _close_end)) = close_tag
+        && let Some(mut detail) = open_details.pop()
+    {
+        let before = &value[..close_start];
+        if !before.trim().is_empty() {
+            detail.body.extend(parse_markdown_fragment(before, cx));
+        }
+        let merged_span = match (detail.start_span, span) {
+            (Some(start), Some(end)) => Some(Span {
+                start: start.start,
+                end: end.end,
+            }),
+            (start, end) => start.or(end),
+        };
+        let surface = build_details_surface(detail.summary, detail.body, merged_span);
+        if let Some(parent) = open_details.last_mut() {
+            parent.body.push(surface);
+        } else {
+            blocks.push(surface);
+        }
+        return true;
+    }
+
+    // Standalone `<summary>...</summary>` inside an open `<details>`.
+    if let Some(detail) = open_details.last_mut()
+        && detail.summary.is_none()
+        && find_tag_open_ci(value, "summary").is_some()
+    {
+        let (summary_text, body_text) = extract_summary(value);
+        if let Some(summary_text) = summary_text {
+            detail.summary = parse_summary_node(&summary_text, cx);
+            if !body_text.trim().is_empty() {
+                detail.body.extend(parse_markdown_fragment(&body_text, cx));
+            }
+            return true;
+        }
+    }
+
+    false
+}
+
 /// A top-level blockquote, which is a block surface when it opens with the
-/// marker of a registered one.
+/// marker of a registered one (or a foldable/titled callout when fold surfaces
+/// are enabled).
 fn blockquote_to_node(
     source: &str,
     mut quote: mdast::Blockquote,
     cx: &mut NodeContext,
 ) -> BlockNode {
-    let Some(name) = take_surface_marker(source, &mut quote, cx) else {
-        return ast_to_node(source, Node::Blockquote(quote), cx);
-    };
-    let children = quote
-        .children
-        .into_iter()
-        .map(|child| ast_to_node(source, child, cx))
-        .collect();
-    BlockNode::Surface {
-        name,
-        children,
-        span: new_span(quote.position, cx),
+    if let Some(name) = take_surface_marker(source, &mut quote, cx) {
+        let children = if cx.markdown_extensions.has_fold_surfaces() {
+            convert_blocks(source, quote.children, cx)
+        } else {
+            quote
+                .children
+                .into_iter()
+                .map(|child| ast_to_node(source, child, cx))
+                .collect()
+        };
+        return BlockNode::Surface {
+            name,
+            children,
+            span: new_span(quote.position, cx),
+        };
     }
+
+    if cx.markdown_extensions.has_fold_surfaces()
+        && let Some((name, title_paragraph)) = take_fold_callout_marker(source, &mut quote, cx)
+    {
+        let span = new_span(quote.position, cx);
+        let mut children = Vec::new();
+        let surface_name = if let Some(title_paragraph) = title_paragraph {
+            let title_node = ast_to_node(source, Node::Paragraph(title_paragraph), cx);
+            let title_span = title_node.span();
+            let title_wrap = BlockNode::Surface {
+                name: FOLD_TITLE_SURFACE.into(),
+                children: vec![title_node],
+                span: title_span,
+            };
+            children.push(BlockNode::Surface {
+                name: format!("{FOLD_CALLOUT_HEADER_PREFIX}{name}").into(),
+                children: vec![title_wrap],
+                span: title_span,
+            });
+            format!("{FOLD_CALLOUT_TITLED_PREFIX}{name}")
+        } else {
+            format!("{FOLD_CALLOUT_PLAIN_PREFIX}{name}")
+        };
+        children.extend(convert_blocks(source, quote.children, cx));
+        return BlockNode::Surface {
+            name: surface_name.into(),
+            children,
+            span,
+        };
+    }
+
+    ast_to_node(source, Node::Blockquote(quote), cx)
+}
+
+/// Parses a foldable (`[!name]-` / `[!name]+`, with optional custom title) or
+/// titled (`[!name] Title` for a registered surface) callout marker from the
+/// start of `quote`.
+fn take_fold_callout_marker(
+    source: &str,
+    quote: &mut mdast::Blockquote,
+    cx: &NodeContext,
+) -> Option<(String, Option<mdast::Paragraph>)> {
+    let Some(Node::Paragraph(paragraph)) = quote.children.first_mut() else {
+        return None;
+    };
+    let Some(Node::Text(text)) = paragraph.children.first_mut() else {
+        return None;
+    };
+    let (line, _) = match text.value.split_once('\n') {
+        Some((line, rest)) => (line.strip_suffix('\r').unwrap_or(line), Some(rest)),
+        None => (text.value.as_str(), None),
+    };
+    let start = text.position.as_ref()?.start.offset;
+    if source.get(..start)?.ends_with('\\') || !source.get(start..)?.starts_with(line) {
+        return None;
+    }
+    let after_open = line.strip_prefix("[!")?;
+    let end = after_open.find(']')?;
+    if end == 0 {
+        return None;
+    }
+    let raw_name = &after_open[..end];
+    if !raw_name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    let after_bracket = &after_open[end + 1..];
+    let prefix_len = if let Some(after_sign) = after_bracket
+        .strip_prefix('-')
+        .or_else(|| after_bracket.strip_prefix('+'))
+    {
+        if !after_sign.is_empty() && !after_sign.starts_with([' ', '\t']) {
+            return None;
+        }
+        2 + end + 2
+    } else if after_bracket.starts_with([' ', '\t'])
+        && cx.markdown_extensions.block_surface_name(raw_name).is_some()
+    {
+        2 + end + 1
+    } else {
+        return None;
+    };
+
+    let name = raw_name.to_ascii_lowercase();
+    let line_after_prefix = &line[prefix_len..];
+    let ws_len = line_after_prefix.len() - line_after_prefix.trim_start_matches([' ', '\t']).len();
+    let strip_bytes = prefix_len + ws_len;
+
+    // Strip `[!name][+-]` and any horizontal whitespace before the title or newline.
+    text.value.drain(..strip_bytes);
+    if let Some(pos) = text.position.as_mut() {
+        pos.start.offset += strip_bytes;
+        pos.start.column += strip_bytes;
+    }
+
+    // Check whether line 1 has no custom title (ends right at newline, hard break, or end of paragraph).
+    let no_title = if text.value.starts_with('\n') || text.value.starts_with("\r\n") {
+        let nl_len = if text.value.starts_with("\r\n") { 2 } else { 1 };
+        text.value.drain(..nl_len);
+        advance_text_to_next_quote_line(source, text);
+        if text.value.is_empty() {
+            paragraph.children.remove(0);
+        }
+        true
+    } else if text.value.is_empty() {
+        match paragraph.children.get(1) {
+            None => {
+                paragraph.children.clear();
+                true
+            }
+            Some(Node::Break(_)) => {
+                paragraph.children.drain(..2);
+                true
+            }
+            Some(_) => {
+                paragraph.children.remove(0);
+                false
+            }
+        }
+    } else {
+        false
+    };
+
+    let title_paragraph = if no_title {
+        None
+    } else {
+        let mut title_children = Vec::new();
+        while !paragraph.children.is_empty() {
+            match &mut paragraph.children[0] {
+                Node::Break(_) => {
+                    paragraph.children.remove(0);
+                    break;
+                }
+                Node::Text(t) if t.value.contains('\n') => {
+                    let nl = t.value.find('\n').unwrap();
+                    let before_raw = &t.value[..nl];
+                    let before = before_raw.strip_suffix('\r').unwrap_or(before_raw).to_string();
+                    let after = t.value[nl + 1..].to_string();
+                    if !before.is_empty() {
+                        let before_pos = t.position.as_ref().map(|pos| {
+                            let end_offset = pos.start.offset + before.len();
+                            Position::new(
+                                pos.start.line,
+                                pos.start.column,
+                                pos.start.offset,
+                                pos.start.line,
+                                pos.start.column + before.chars().count(),
+                                end_offset,
+                            )
+                        });
+                        title_children.push(Node::Text(mdast::Text {
+                            value: before,
+                            position: before_pos,
+                        }));
+                    }
+                    if after.is_empty() {
+                        paragraph.children.remove(0);
+                    } else {
+                        t.value = after;
+                        advance_text_to_next_quote_line(source, t);
+                    }
+                    break;
+                }
+                _ => {
+                    title_children.push(paragraph.children.remove(0));
+                }
+            }
+        }
+        if title_children.is_empty() {
+            None
+        } else {
+            let title_pos = match (
+                title_children.first().and_then(|n| n.position()),
+                title_children.last().and_then(|n| n.position()),
+            ) {
+                (Some(first), Some(last)) => Some(Position {
+                    start: first.start.clone(),
+                    end: last.end.clone(),
+                }),
+                _ => None,
+            };
+            Some(mdast::Paragraph {
+                children: title_children,
+                position: title_pos,
+            })
+        }
+    };
+
+    match paragraph.children.first() {
+        Some(first) => {
+            if let Some(first_start) = first.position().map(|p| p.start.clone())
+                && let Some(position) = paragraph.position.as_mut()
+            {
+                position.start = first_start;
+            }
+        }
+        None => {
+            quote.children.remove(0);
+        }
+    }
+
+    Some((name, title_paragraph))
+}
+
+fn advance_text_to_next_quote_line(source: &str, text: &mut mdast::Text) {
+    let Some(position) = text.position.as_mut() else {
+        return;
+    };
+    let Some(rel_nl) = source
+        .get(position.start.offset..)
+        .and_then(|s| s.find('\n'))
+    else {
+        return;
+    };
+    let line_start = position.start.offset + rel_nl + 1;
+    let content = source[line_start..].trim_start_matches([' ', '\t']);
+    let content = content.strip_prefix('>').unwrap_or(content);
+    let content = content.trim_start_matches([' ', '\t']);
+    let offset = source.len() - content.len();
+    position.start = Point::new(position.start.line + 1, offset - line_start + 1, offset);
 }
 
 /// Removes the marker line that names a registered block surface from the

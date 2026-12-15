@@ -206,3 +206,117 @@ fn a_new_container_needs_no_new_parse(cx: &mut TestAppContext) {
         ));
     });
 }
+
+fn fold_extensions() -> MarkdownExtensions {
+    use super::FoldSurfaceRenderers;
+    extensions().fold_surfaces(FoldSurfaceRenderers {
+        callout_container: Arc::new(|_, _, _, _| div()),
+        callout_header: Arc::new(|_, _, _| div()),
+        details_container: Arc::new(|_, _, _| div()),
+        details_header: Arc::new(|_, _, _| div()),
+    })
+}
+
+#[test]
+fn foldable_and_titled_callouts_parse_only_when_fold_surfaces_enabled() {
+    // Without `fold_surfaces`, `[!summary]-` stays a blockquote so editors can parse folds.
+    let plain = parsed("> [!summary]- Title\n> body", extensions());
+    assert!(matches!(plain.as_slice(), [BlockNode::Blockquote { .. }]));
+
+    // Plain foldable callout (no custom title).
+    let no_title = parsed("> [!TIP]-\n> body line", fold_extensions());
+    match no_title.as_slice() {
+        [BlockNode::Surface { name, children, .. }] => {
+            assert_eq!(name.as_ref(), "__gpui_fold_callout:tip");
+            assert_eq!(children.len(), 1);
+            assert_eq!(children[0].to_markdown(), "body line");
+        }
+        other => panic!("expected plain fold callout surface, got {other:?}"),
+    }
+
+    // Foldable callout with custom title (including inline formatting) + multiline body.
+    let titled = parsed(
+        "> [!TIP]- 记忆技巧：*泰勒展开*\n> 第一段\n>\n> 第二段",
+        fold_extensions(),
+    );
+    match titled.as_slice() {
+        [BlockNode::Surface { name, children, .. }] => {
+            assert_eq!(name.as_ref(), "__gpui_fold_callout_titled:tip");
+            assert_eq!(children.len(), 3);
+            assert!(matches!(
+                &children[0],
+                BlockNode::Surface { name, .. } if name.as_ref() == "__gpui_fold_callout_header:tip"
+            ));
+            assert_eq!(children[1].to_markdown(), "第一段");
+            assert_eq!(children[2].to_markdown(), "第二段");
+        }
+        other => panic!("expected titled fold callout surface, got {other:?}"),
+    }
+
+    // Registered non-foldable titled callout (`> [!summary] Custom`).
+    let registered_titled = parsed("> [!summary] Custom\n> body", fold_extensions());
+    assert!(matches!(
+        registered_titled.as_slice(),
+        [BlockNode::Surface { name, .. }] if name.as_ref() == "__gpui_fold_callout_titled:summary"
+    ));
+
+    // Unregistered foldable callout (`> [!CUSTOM]+ My Title`).
+    let custom = parsed("> [!CUSTOM]+ My Title\n> body", fold_extensions());
+    assert!(matches!(
+        custom.as_slice(),
+        [BlockNode::Surface { name, .. }] if name.as_ref() == "__gpui_fold_callout_titled:custom"
+    ));
+
+    // Escaped marker stays a blockquote.
+    let escaped = parsed("> \\[!TIP]- Title\n> body", fold_extensions());
+    assert!(matches!(escaped.as_slice(), [BlockNode::Blockquote { .. }]));
+}
+
+#[test]
+fn details_blocks_expand_into_surfaces_when_fold_surfaces_enabled() {
+    // Blank-line separated `<details>` with `<summary>`.
+    let spaced = parsed(
+        "<details>\n<summary>详情</summary>\n\n正文段落\n\n</details>",
+        fold_extensions(),
+    );
+    match spaced.as_slice() {
+        [BlockNode::Surface { name, children, .. }] => {
+            assert_eq!(name.as_ref(), "__gpui_fold_details:1");
+            assert_eq!(children.len(), 2);
+            assert!(matches!(
+                &children[0],
+                BlockNode::Surface { name, .. } if name.as_ref() == "__gpui_fold_details_header:1"
+            ));
+            assert_eq!(children[1].to_markdown(), "正文段落");
+        }
+        other => panic!("expected details surface, got {other:?}"),
+    }
+
+    // Compact `<details open>` without blank lines.
+    let compact = parsed(
+        "<details open>\n<summary>展开</summary>\n紧凑正文\n</details>",
+        fold_extensions(),
+    );
+    match compact.as_slice() {
+        [BlockNode::Surface { name, children, .. }] => {
+            assert_eq!(name.as_ref(), "__gpui_fold_details:1");
+            assert_eq!(children.len(), 2);
+            assert_eq!(children[1].to_markdown(), "紧凑正文");
+        }
+        other => panic!("expected compact details surface, got {other:?}"),
+    }
+
+    // Truncated / unclosed `<details>` still renders its body.
+    let truncated = parsed(
+        "<details>\n<summary>截断测试</summary>\n\n未闭合内容",
+        fold_extensions(),
+    );
+    match truncated.as_slice() {
+        [BlockNode::Surface { name, children, .. }] => {
+            assert_eq!(name.as_ref(), "__gpui_fold_details:1");
+            assert_eq!(children.len(), 2);
+            assert_eq!(children[1].to_markdown(), "未闭合内容");
+        }
+        other => panic!("expected unclosed details surface, got {other:?}"),
+    }
+}

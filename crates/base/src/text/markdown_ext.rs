@@ -9,7 +9,7 @@ use std::{
     },
 };
 
-use gpui::{AnyElement, App, Div, IntoElement, SharedString, Window};
+use gpui::{AnyElement, App, Div, FontWeight, IntoElement, SharedString, Styled as _, Window, div};
 use markdown::{ParseOptions, mdast};
 
 use super::{InlineElement, InlineRenderContext};
@@ -34,6 +34,33 @@ pub type MarkdownBlockRenderFn =
 
 /// Builds the container of a [block surface](MarkdownExtensions::block_surface).
 pub type BlockSurfaceRenderFn = dyn Fn(&mut Window, &mut App) -> Div + Send + Sync;
+
+/// Render callbacks for expanded foldable callouts (`> [!name]-` / `> [!name]+` /
+/// `> [!name] Title`) and `<details>` blocks in [`TextView`](super::TextView).
+#[derive(Clone)]
+pub struct FoldSurfaceRenderers {
+    /// Builds the outer container for a foldable or titled callout.
+    /// `name` is ASCII-lowercased. When `has_title` is `false`, include the default header.
+    pub callout_container: Arc<dyn Fn(&str, bool, &mut Window, &mut App) -> Div + Send + Sync>,
+    /// Builds the header row for a callout with a custom title. The title block is appended.
+    pub callout_header: Arc<dyn Fn(&str, &mut Window, &mut App) -> Div + Send + Sync>,
+    /// Builds the outer container for a `<details>` block.
+    /// When `has_summary` is `false`, include any fallback title inside the container.
+    pub details_container: Arc<dyn Fn(bool, &mut Window, &mut App) -> Div + Send + Sync>,
+    /// Builds the header row for a `<details>` block that has a `<summary>`.
+    /// `has_body` is `true` when body blocks follow the summary.
+    pub details_header: Arc<dyn Fn(bool, &mut Window, &mut App) -> Div + Send + Sync>,
+}
+
+pub(crate) const FOLD_CALLOUT_PLAIN_PREFIX: &str = "__gpui_fold_callout:";
+pub(crate) const FOLD_CALLOUT_TITLED_PREFIX: &str = "__gpui_fold_callout_titled:";
+pub(crate) const FOLD_CALLOUT_HEADER_PREFIX: &str = "__gpui_fold_callout_header:";
+pub(crate) const FOLD_DETAILS_WITH_SUMMARY: &str = "__gpui_fold_details:1";
+pub(crate) const FOLD_DETAILS_NO_SUMMARY: &str = "__gpui_fold_details:0";
+pub(crate) const FOLD_DETAILS_HEADER_WITH_BODY: &str = "__gpui_fold_details_header:1";
+pub(crate) const FOLD_DETAILS_HEADER_NO_BODY: &str = "__gpui_fold_details_header:0";
+pub(crate) const FOLD_TITLE_SURFACE: &str = "__gpui_fold_title";
+pub(crate) const FOLD_DETAILS_TITLE_SURFACE: &str = "__gpui_fold_details_title";
 
 /// Parser for a single inline AST node; follows the block parser contract.
 type MarkdownInlineParserFn = MarkdownBlockParserFn;
@@ -255,6 +282,7 @@ pub struct MarkdownExtensions {
     inline_parsers: Vec<Arc<MarkdownInlineParserFn>>,
     inline_renderers: HashMap<SharedString, Arc<MarkdownInlineRenderFn>>,
     block_surfaces: HashMap<SharedString, Arc<BlockSurfaceRenderFn>>,
+    fold_surfaces: Option<FoldSurfaceRenderers>,
     revision: u64,
     parser_revision: u64,
 }
@@ -381,6 +409,14 @@ impl MarkdownExtensions {
         self
     }
 
+    /// Enable expanded rendering of foldable/titled callouts (`> [!name]-`, `> [!name]+`,
+    /// `> [!name] Title`) and HTML `<details>` blocks.
+    pub fn fold_surfaces(mut self, renderers: FoldSurfaceRenderers) -> Self {
+        self.fold_surfaces = Some(renderers);
+        self.bump_revision();
+        self
+    }
+
     /// Apply a reusable Markdown plugin.
     pub fn plugin<P>(self, plugin: P) -> Self
     where
@@ -432,6 +468,7 @@ impl MarkdownExtensions {
             && self.inline_parsers.len() == other.inline_parsers.len()
             && self.inline_renderers.len() == other.inline_renderers.len()
             && self.block_surfaces.len() == other.block_surfaces.len()
+            && self.fold_surfaces.is_some() == other.fold_surfaces.is_some()
             && self
                 .block_surfaces
                 .keys()
@@ -493,7 +530,11 @@ impl MarkdownExtensions {
     }
 
     pub(crate) fn has_block_surfaces(&self) -> bool {
-        !self.block_surfaces.is_empty()
+        !self.block_surfaces.is_empty() || self.fold_surfaces.is_some()
+    }
+
+    pub(crate) fn has_fold_surfaces(&self) -> bool {
+        self.fold_surfaces.is_some()
     }
 
     /// The registered name that `written` matches, ignoring ASCII case.
@@ -513,9 +554,30 @@ impl MarkdownExtensions {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Div> {
-        self.block_surfaces
-            .get(name)
-            .map(|render| render(window, cx))
+        if let Some(render) = self.block_surfaces.get(name) {
+            return Some(render(window, cx));
+        }
+        let fold = self.fold_surfaces.as_ref()?;
+        if let Some(callout) = name.strip_prefix(FOLD_CALLOUT_PLAIN_PREFIX) {
+            return Some((fold.callout_container)(callout, false, window, cx));
+        }
+        if let Some(callout) = name.strip_prefix(FOLD_CALLOUT_TITLED_PREFIX) {
+            return Some((fold.callout_container)(callout, true, window, cx));
+        }
+        if let Some(callout) = name.strip_prefix(FOLD_CALLOUT_HEADER_PREFIX) {
+            return Some((fold.callout_header)(callout, window, cx));
+        }
+        match name {
+            FOLD_DETAILS_WITH_SUMMARY => Some((fold.details_container)(true, window, cx)),
+            FOLD_DETAILS_NO_SUMMARY => Some((fold.details_container)(false, window, cx)),
+            FOLD_DETAILS_HEADER_WITH_BODY => Some((fold.details_header)(true, window, cx)),
+            FOLD_DETAILS_HEADER_NO_BODY => Some((fold.details_header)(false, window, cx)),
+            FOLD_TITLE_SURFACE => Some(div().flex_1().min_w_0()),
+            FOLD_DETAILS_TITLE_SURFACE => {
+                Some(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM))
+            }
+            _ => None,
+        }
     }
 
     pub(crate) fn parse_block(
