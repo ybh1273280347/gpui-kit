@@ -298,7 +298,7 @@ impl TextViewState {
             _parse_task,
             _receive_task,
         };
-        this.increment_update(&text, false, cx);
+        this.increment_update(&text, false, None, cx);
         this
     }
 
@@ -394,17 +394,25 @@ impl TextViewState {
         if self.format == TextViewFormat::Markdown
             && self.parsed_error.is_none()
             && !self.text.is_empty()
-            && let Some(delta) = text.strip_prefix(self.text.as_str())
         {
-            self.push_str(delta, cx);
-            return;
+            if let Some(delta) = text.strip_prefix(self.text.as_str()) {
+                self.push_str(delta, cx);
+                return;
+            }
+            if let Some(prefix) = streaming_tail_closure_prefix(&self.text, text) {
+                self.stream_fade.note_extend(prefix);
+                self.text.truncate(prefix);
+                self.text.push_str(&text[prefix..]);
+                self.increment_update(&text[prefix..], true, Some(prefix), cx);
+                return;
+            }
         }
         self.stream_fade.note_replace();
 
         self.text.clear();
         self.text.push_str(text);
         self.parsed_error = None;
-        self.increment_update(text, false, cx);
+        self.increment_update(text, false, None, cx);
     }
 
     /// [`Self::set_text`] for the text a `TextView` element hands over every
@@ -427,9 +435,10 @@ impl TextViewState {
         if new_text.is_empty() {
             return;
         }
-        self.stream_fade.note_extend(self.text.len());
+        let prev_len = self.text.len();
+        self.stream_fade.note_extend(prev_len);
         self.text.push_str(new_text);
-        self.increment_update(new_text, true, cx);
+        self.increment_update(new_text, true, Some(prev_len), cx);
     }
 
     /// Set the motion policy; see [`TextViewMotion`].
@@ -458,7 +467,7 @@ impl TextViewState {
         self.markdown_extensions = markdown_extensions;
         if parser_configuration_changed && self.format == TextViewFormat::Markdown {
             let text = self.text.clone();
-            self.increment_update(&text, false, cx);
+            self.increment_update(&text, false, None, cx);
         }
     }
 
@@ -577,7 +586,13 @@ impl TextViewState {
         self.invalidate_measured_heights();
     }
 
-    fn increment_update(&mut self, text: &str, append: bool, cx: &mut Context<Self>) {
+    fn increment_update(
+        &mut self,
+        text: &str,
+        append: bool,
+        keep_prefix: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         self.revision += 1;
         if !append {
             self.full_update_revision = self.revision;
@@ -591,6 +606,7 @@ impl TextViewState {
         let update_options = UpdateOptions {
             revision: self.revision,
             append,
+            keep_prefix: if append { keep_prefix } else { None },
             mode: if append {
                 ParseMode::Compatible
             } else if parse_synchronously {
@@ -951,21 +967,17 @@ impl TextViewState {
     fn splice_appended_blocks(&self, new: &ParsedDocument) {
         let old = &self.parsed_content.document.blocks;
         let (old_count, new_count) = (old.len(), new.blocks.len());
-        if old_count == 0
-            || new_count == 0
-            || new_count == old_count
-            || self.list_state.item_count() != old_count
-        {
+        if old_count == 0 || new_count == 0 || self.list_state.item_count() != old_count {
             return;
         }
 
         // The last block kept is always measured again: it was parsed again,
         // and it may no longer be the last one.
-        let kept = old_count.min(new_count);
+        let common_prefix_limit = old_count.min(new_count).saturating_sub(1);
         let unchanged = old
             .iter()
             .zip(new.blocks.iter())
-            .take(kept - 1)
+            .take(common_prefix_limit)
             .take_while(|(old_block, new_block)| {
                 old_block
                     .span()
@@ -975,8 +987,16 @@ impl TextViewState {
         // Keeps the replaced blocks' heights as hints and the scroll offset
         // inside them, and has the next layout measure only the blocks that
         // are not measured.
-        self.list_state.remeasure_items(unchanged..kept);
-        self.list_state.splice(kept..old_count, new_count - kept);
+        if new_count > old_count {
+            self.list_state.remeasure_items(unchanged..old_count);
+            self.list_state
+                .splice(old_count..old_count, new_count - old_count);
+        } else if new_count == old_count {
+            self.list_state.remeasure_items(unchanged..old_count);
+        } else {
+            self.list_state.remeasure_items(unchanged..new_count);
+            self.list_state.splice(new_count..old_count, 0);
+        }
     }
 
     /// Save bounds and unselect if bounds changed.
@@ -1569,6 +1589,7 @@ struct UpdateOptions {
     revision: usize,
     pending_text: String,
     append: bool,
+    keep_prefix: Option<usize>,
     mode: ParseMode,
     markdown_extensions: Arc<MarkdownExtensions>,
 }
@@ -1576,8 +1597,29 @@ struct UpdateOptions {
 impl UpdateOptions {
     fn merge(&mut self, next: UpdateOptions) {
         if next.append {
-            self.pending_text.push_str(&next.pending_text);
+            if let Some(next_keep) = next.keep_prefix {
+                let self_keep = if self.append {
+                    self.keep_prefix.unwrap_or(0)
+                } else {
+                    0
+                };
+                if !self.append || self.keep_prefix.is_some() {
+                    if next_keep >= self_keep {
+                        let keep_in_pending = (next_keep - self_keep).min(self.pending_text.len());
+                        self.pending_text.truncate(keep_in_pending);
+                        self.pending_text.push_str(&next.pending_text);
+                    } else {
+                        self.keep_prefix = Some(next_keep);
+                        self.pending_text = next.pending_text;
+                    }
+                } else {
+                    self.pending_text.push_str(&next.pending_text);
+                }
+            } else {
+                self.pending_text.push_str(&next.pending_text);
+            }
             self.revision = next.revision;
+            self.markdown_extensions = next.markdown_extensions;
             if self.mode != ParseMode::Replace {
                 self.mode = ParseMode::Compatible;
             }
@@ -1585,6 +1627,31 @@ impl UpdateOptions {
             *self = next;
         }
     }
+}
+
+/// Detects a streaming tail-closure adjustment where only synthetic closing
+/// emphasis or inline-code delimiters at the end of the old text were replaced
+/// by newly streamed text.
+fn streaming_tail_closure_prefix(old: &str, new: &str) -> Option<usize> {
+    if new.len() < old.len() {
+        return None;
+    }
+    let mut prefix = 0usize;
+    for (ca, cb) in old.chars().zip(new.chars()) {
+        if ca != cb {
+            break;
+        }
+        prefix += ca.len_utf8();
+    }
+    if prefix == 0 {
+        return None;
+    }
+    let removed = &old[prefix..];
+    if removed.is_empty() || removed.len() > 4 || !removed.bytes().all(|b| matches!(b, b'*' | b'`'))
+    {
+        return None;
+    }
+    Some(prefix)
 }
 
 struct ParsedUpdate {
@@ -1654,37 +1721,65 @@ fn parse_content(
         return parse_whole_append(content, options);
     }
 
-    // Re-parse the last block together with the appended text, so a block the
-    // new text continues (an unclosed list, a fenced code block) is not split
-    // in two. A block without a span cannot be located in `source` — the HTML
-    // parser never records spans — so it is left in place and only the
-    // appended text is parsed, positioned at the end of the current source.
-    let last_span = options
-        .append
-        .then(|| {
-            content
-                .document
-                .blocks
-                .last()
-                .and_then(|block| block.span())
-        })
-        .flatten();
-
-    let mut source = String::new();
-    if let Some(span) = last_span {
-        node_cx.offset = span.start;
-        source.push_str(&content.document.source[span.start..]);
-        source.push_str(&options.pending_text);
+    let old_source = if options.append {
+        content.document.source.clone()
     } else {
-        if options.append {
-            node_cx.offset = content.document.source.len();
+        SharedString::default()
+    };
+    let keep_prefix = if options.append {
+        options
+            .keep_prefix
+            .map_or(old_source.len(), |prefix| prefix.min(old_source.len()))
+    } else {
+        0
+    };
+    let is_pure_append = options.append && keep_prefix == old_source.len();
+    let mut source = String::with_capacity(keep_prefix + options.pending_text.len());
+    source.push_str(&old_source[..keep_prefix]);
+    source.push_str(&options.pending_text);
+
+    // Re-parse the affected trailing block(s) together with the new text, so a
+    // block the new text continues (an unclosed list, a fenced code block, or a
+    // streaming inline closure) is not split in two. A block without a span
+    // cannot be located in `source` — the HTML parser never records spans — so
+    // on pure append it is left in place and only the appended text is parsed.
+    let (pop_from, tail_start) = if !options.append {
+        (0, 0)
+    } else if is_pure_append {
+        let last_span = content
+            .document
+            .blocks
+            .last()
+            .and_then(|block| block.span());
+        match last_span {
+            Some(span) => (content.document.blocks.len() - 1, span.start),
+            None => (content.document.blocks.len(), old_source.len()),
         }
-        source.push_str(&options.pending_text);
-    }
+    } else {
+        let mut pop_from = content.document.blocks.len();
+        while pop_from > 0 {
+            let Some(span) = content.document.blocks[pop_from - 1].span() else {
+                pop_from = 0;
+                break;
+            };
+            pop_from -= 1;
+            if span.start < keep_prefix {
+                break;
+            }
+        }
+        let tail_start = content
+            .document
+            .blocks
+            .get(pop_from)
+            .and_then(|block| block.span())
+            .map_or(0, |span| span.start);
+        (pop_from, tail_start)
+    };
+    node_cx.offset = tail_start;
 
     let new_document = match format {
-        TextViewFormat::Markdown => format::markdown::parse(&source, &mut node_cx),
-        TextViewFormat::Html => format::html::parse(&source, &mut node_cx),
+        TextViewFormat::Markdown => format::markdown::parse(&source[tail_start..], &mut node_cx),
+        TextViewFormat::Html => format::html::parse(&source[tail_start..], &mut node_cx),
     }?;
 
     if options.append {
@@ -1694,12 +1789,11 @@ fn parse_content(
             return parse_whole_append(content, options);
         }
         let blocks = Arc::make_mut(&mut content.document.blocks);
-        if last_span.is_some() {
-            blocks.pop();
+        if pop_from < blocks.len() {
+            blocks.truncate(pop_from);
         }
         blocks.extend(Arc::unwrap_or_clone(new_document.blocks));
-        content.document.source =
-            format!("{}{}", content.document.source, options.pending_text).into();
+        content.document.source = source.into();
     } else {
         content.document = new_document;
     }
@@ -1722,7 +1816,16 @@ fn parse_whole_append(
         markdown_extensions: options.markdown_extensions.clone(),
         ..NodeContext::default()
     };
-    let source = format!("{}{}", content.document.source, options.pending_text);
+    let keep_prefix = options
+        .keep_prefix
+        .map_or(content.document.source.len(), |prefix| {
+            prefix.min(content.document.source.len())
+        });
+    let source = format!(
+        "{}{}",
+        &content.document.source[..keep_prefix],
+        options.pending_text
+    );
     let mut document = format::markdown::parse(&source, &mut node_cx)?;
     for (block, old) in Arc::make_mut(&mut document.blocks)
         .iter_mut()
@@ -2267,6 +2370,7 @@ mod tests {
             revision,
             pending_text: chunk.to_string(),
             append: true,
+            keep_prefix: None,
             mode: ParseMode::Compatible,
             markdown_extensions: Arc::default(),
         };
@@ -2627,6 +2731,7 @@ mod tests {
             revision: 1,
             pending_text: "old".to_string(),
             append: true,
+            keep_prefix: None,
             mode: ParseMode::Compatible,
             markdown_extensions: Arc::default(),
         };
@@ -2635,6 +2740,7 @@ mod tests {
             revision: 2,
             pending_text: "new".to_string(),
             append: false,
+            keep_prefix: None,
             mode: ParseMode::BaselineAck,
             markdown_extensions: Arc::default(),
         });
@@ -2642,6 +2748,7 @@ mod tests {
             revision: 3,
             pending_text: " text".to_string(),
             append: true,
+            keep_prefix: None,
             mode: ParseMode::Compatible,
             markdown_extensions: Arc::default(),
         });
@@ -2657,6 +2764,7 @@ mod tests {
             revision: 1,
             pending_text: "new".to_string(),
             append: false,
+            keep_prefix: None,
             mode: ParseMode::Replace,
             markdown_extensions: Arc::default(),
         };
@@ -2665,6 +2773,7 @@ mod tests {
             revision: 2,
             pending_text: " text".to_string(),
             append: true,
+            keep_prefix: None,
             mode: ParseMode::Compatible,
             markdown_extensions: Arc::default(),
         });
@@ -2673,6 +2782,80 @@ mod tests {
         assert_eq!(options.pending_text, "new text");
         assert!(!options.append);
         assert_eq!(options.mode, ParseMode::Replace);
+    }
+
+    #[test]
+    fn update_options_merge_coalesces_tail_closure_edits() {
+        let mut options = UpdateOptions {
+            revision: 1,
+            pending_text: "wor**".to_string(),
+            append: true,
+            keep_prefix: Some(10),
+            mode: ParseMode::Compatible,
+            markdown_extensions: Arc::default(),
+        };
+        options.merge(UpdateOptions {
+            revision: 2,
+            pending_text: "ld**".to_string(),
+            append: true,
+            keep_prefix: Some(13),
+            mode: ParseMode::Compatible,
+            markdown_extensions: Arc::default(),
+        });
+
+        assert_eq!(options.revision, 2);
+        assert_eq!(options.keep_prefix, Some(10));
+        assert_eq!(options.pending_text, "world**");
+        assert!(options.append);
+        assert_eq!(options.mode, ParseMode::Compatible);
+    }
+
+    #[test]
+    fn streaming_tail_closure_edit_keeps_prefix_blocks_incremental() {
+        let initial = parse_content(
+            TextViewFormat::Markdown,
+            ParsedContent::default(),
+            &UpdateOptions {
+                revision: 1,
+                pending_text: "first paragraph\n\nhello **wor**".to_string(),
+                append: false,
+                keep_prefix: None,
+                mode: ParseMode::Replace,
+                markdown_extensions: Arc::default(),
+            },
+        )
+        .expect("initial parse");
+        let first_block_span = initial.document.blocks[0].span();
+
+        let prefix = streaming_tail_closure_prefix(
+            "first paragraph\n\nhello **wor**",
+            "first paragraph\n\nhello **world**",
+        )
+        .expect("detected streaming tail closure edit");
+        let updated = parse_content(
+            TextViewFormat::Markdown,
+            initial,
+            &UpdateOptions {
+                revision: 2,
+                pending_text: "ld**".to_string(),
+                append: true,
+                keep_prefix: Some(prefix),
+                mode: ParseMode::Compatible,
+                markdown_extensions: Arc::default(),
+            },
+        )
+        .expect("incremental tail edit");
+
+        assert_eq!(updated.document.blocks[0].span(), first_block_span);
+        assert_eq!(
+            updated.document.source.as_ref(),
+            "first paragraph\n\nhello **world**"
+        );
+        assert_eq!(streaming_tail_closure_prefix("hello world", "hello"), None);
+        assert_eq!(
+            streaming_tail_closure_prefix("first\n\nsecond", "first\n\nchanged"),
+            None
+        );
     }
 
     #[test]
@@ -2686,6 +2869,7 @@ mod tests {
                 revision,
                 pending_text: format!("{revision}\n"),
                 append: revision != 1,
+                keep_prefix: None,
                 mode: if revision == 1 {
                     ParseMode::BaselineAck
                 } else {
@@ -2835,6 +3019,7 @@ mod tests {
             revision: 1,
             pending_text: "first\n\nsecond".to_string(),
             append: false,
+            keep_prefix: None,
             mode: ParseMode::Replace,
             markdown_extensions: Arc::default(),
         };
@@ -2847,6 +3032,7 @@ mod tests {
                 revision: 2,
                 pending_text: "\n\n**écho**".to_string(),
                 append: true,
+                keep_prefix: None,
                 mode: ParseMode::Compatible,
                 markdown_extensions: Arc::default(),
             },
@@ -2872,6 +3058,7 @@ mod tests {
                 revision: 1,
                 pending_text: "3. three".to_string(),
                 append: false,
+                keep_prefix: None,
                 mode: ParseMode::Replace,
                 markdown_extensions: Arc::default(),
             },
@@ -2884,6 +3071,7 @@ mod tests {
                 revision: 2,
                 pending_text: "\n4. four".to_string(),
                 append: true,
+                keep_prefix: None,
                 mode: ParseMode::Compatible,
                 markdown_extensions: Arc::default(),
             },
@@ -3300,6 +3488,7 @@ mod tests {
                 revision: 0,
                 pending_text: "FIRST\n\nsecond".to_string(),
                 append: false,
+                keep_prefix: None,
                 mode: ParseMode::Replace,
                 markdown_extensions: Arc::default(),
             };
