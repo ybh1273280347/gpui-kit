@@ -89,6 +89,7 @@ struct SelectOptions {
     accessibility_label: Option<SharedString>,
     title_prefix: Option<SharedString>,
     search_placeholder: Option<SharedString>,
+    search_input_style: Option<StyleRefinement>,
     highlight_matches: bool,
     menu_width: Length,
     menu_max_h: Length,
@@ -115,6 +116,7 @@ impl Default for SelectOptions {
             appearance: true,
             focus_ring_enabled: true,
             search_placeholder: None,
+            search_input_style: None,
             highlight_matches: false,
         }
     }
@@ -135,6 +137,7 @@ where
     searchable: bool,
     icon: Option<Icon>,
     title_prefix: Option<SharedString>,
+    search_input_style: Option<StyleRefinement>,
     focus_ring_enabled: bool,
     /// The menu just opened: reveal the committed item on its first frame.
     reveal_selected: bool,
@@ -303,6 +306,7 @@ where
             searchable: false,
             icon: None,
             title_prefix: None,
+            search_input_style: None,
             focus_ring_enabled: true,
             reveal_selected: false,
         }
@@ -651,6 +655,10 @@ where
                                                 this.search_placeholder(placeholder)
                                             },
                                         )
+                                        .when_some(
+                                            self.search_input_style.clone(),
+                                            |this, style| this.search_input_style(style),
+                                        )
                                         .with_size(self.state.size)
                                         .max_h(menu_side.items_max_h(self.state.menu_max_h))
                                         .hold_items_height(menu_side.is_above())
@@ -752,6 +760,12 @@ where
     /// Set the placeholder text for the search input.
     pub fn search_placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.options.search_placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Applies a style to the search input shown above the dropdown items.
+    pub fn search_input_style(mut self, style: StyleRefinement) -> Self {
+        self.options.search_input_style = Some(style);
         self
     }
 
@@ -868,6 +882,7 @@ where
             this.state.cleanable = opts.cleanable;
             this.state.placeholder = opts.placeholder;
             this.state.search_placeholder = opts.search_placeholder;
+            this.search_input_style = opts.search_input_style;
             this.state.highlight_matches = opts.highlight_matches;
             this.state.menu_width = opts.menu_width;
             this.state.menu_max_h = opts.menu_max_h;

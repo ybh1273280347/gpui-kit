@@ -58,6 +58,7 @@ struct ListOptions {
     size: Size,
     scrollbar_visible: bool,
     search_placeholder: Option<SharedString>,
+    search_input_style: Option<StyleRefinement>,
     max_height: Option<Length>,
     record_items_height: bool,
     hold_items_height: bool,
@@ -74,6 +75,7 @@ impl Default for ListOptions {
             record_items_height: false,
             hold_items_height: false,
             search_placeholder: None,
+            search_input_style: None,
             paddings: EdgesRefinement::default(),
         }
     }
@@ -831,24 +833,38 @@ where
             .relative()
             .overflow_hidden()
             .when_some(query_input, |this, input| {
+                let search_input_style = self.options.search_input_style.clone();
+                let has_search_input_style = search_input_style.is_some();
+                let search_icon =
+                    Icon::new(IconName::Search).text_color(cx.theme().muted_foreground);
+                let search_icon = if has_search_input_style {
+                    search_icon.w(px(13.)).h(px(13.))
+                } else {
+                    search_icon
+                };
                 this.child(
                     div()
                         .map(|this| match self.options.size {
                             Size::Small => this.px_1p5(),
                             _ => this.px_2(),
                         })
-                        .border_b_1()
-                        .border_color(cx.theme().border)
+                        .when(has_search_input_style, |this| this.py_1p5())
+                        .when(!has_search_input_style, |this| {
+                            this.border_b_1().border_color(cx.theme().border)
+                        })
                         .child(
                             Input::new(&input)
                                 .with_size(self.options.size)
-                                .prefix(
-                                    Icon::new(IconName::Search)
-                                        .text_color(cx.theme().muted_foreground),
-                                )
+                                .prefix(search_icon)
                                 .cleanable(true)
                                 .p_0()
-                                .appearance(false),
+                                .when(has_search_input_style, |this| {
+                                    this.appearance(true).bordered(true)
+                                })
+                                .when_some(search_input_style, |this, style| {
+                                    this.refine_style(&style)
+                                })
+                                .when(!has_search_input_style, |this| this.appearance(false)),
                         ),
                 )
             })
@@ -913,6 +929,12 @@ where
     /// Sets the placeholder text for the search input.
     pub fn search_placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.options.search_placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Applies a style to the search input shown above the list.
+    pub fn search_input_style(mut self, style: StyleRefinement) -> Self {
+        self.options.search_input_style = Some(style);
         self
     }
 
