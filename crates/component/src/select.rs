@@ -1,8 +1,8 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, DismissEvent, Edges, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, Length, ParentElement, Render,
-    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
-    deferred, div, prelude::FluentBuilder, px, rems,
+    FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement, Length,
+    ParentElement, Render, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, deferred, div, prelude::FluentBuilder, px, rems,
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_base::TestSupportExt as _;
@@ -49,6 +49,8 @@ pub fn dropdown_search_input_style(theme: &crate::Theme) -> StyleRefinement {
         .bg(theme.background)
         .border_1()
         .border_color(theme.input)
+        .font_family(theme.font_family.clone())
+        .font_weight(FontWeight::NORMAL)
         .flex()
         .items_center()
         .gap(px(6.))
