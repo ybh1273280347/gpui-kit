@@ -39,6 +39,21 @@ pub use crate::searchable_list::SearchableListItemElement as SelectListItem;
 /// Re-exported for backward compatibility.
 pub use crate::searchable_list::SearchableVec;
 
+/// Shared visual contract for search inputs embedded in dropdown popups.
+pub fn dropdown_search_input_style(theme: &crate::Theme) -> StyleRefinement {
+    StyleRefinement::default()
+        .w_full()
+        .h(px(28.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .bg(theme.background)
+        .border_1()
+        .border_color(theme.input)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+}
+
 #[derive(IntoElement)]
 pub struct Caret {
     size: Size,

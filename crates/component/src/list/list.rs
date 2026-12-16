@@ -835,37 +835,52 @@ where
             .when_some(query_input, |this, input| {
                 let search_input_style = self.options.search_input_style.clone();
                 let has_search_input_style = search_input_style.is_some();
-                let search_icon =
-                    Icon::new(IconName::Search).text_color(cx.theme().muted_foreground);
-                let search_icon = if has_search_input_style {
-                    search_icon.w(px(13.)).h(px(13.))
-                } else {
-                    search_icon
-                };
                 this.child(
                     div()
                         .map(|this| match self.options.size {
                             Size::Small => this.px_1p5(),
                             _ => this.px_2(),
                         })
-                        .when(has_search_input_style, |this| this.py_1p5())
-                        .when(!has_search_input_style, |this| {
-                            this.border_b_1().border_color(cx.theme().border)
+                        .when_some(search_input_style, |this, style| {
+                            let focused = input.focus_handle(cx).is_focused(window);
+                            let theme = cx.theme();
+                            this.py_1p5().child(
+                                div()
+                                    .refine_style(&style)
+                                    .when(focused, |this| this.border_color(theme.ring))
+                                    .child(
+                                        Icon::new(IconName::Search)
+                                            .w(px(13.))
+                                            .h(px(13.))
+                                            .flex_shrink_0()
+                                            .text_color(theme.muted_foreground),
+                                    )
+                                    .child(
+                                        Input::new(&input)
+                                            .xsmall()
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .flex_1()
+                                            .min_w_0()
+                                            .p_0()
+                                            .text_size(px(12.))
+                                            .cleanable(true),
+                                    ),
+                            )
                         })
-                        .child(
-                            Input::new(&input)
-                                .with_size(self.options.size)
-                                .prefix(search_icon)
-                                .cleanable(true)
-                                .p_0()
-                                .when(has_search_input_style, |this| {
-                                    this.appearance(true).bordered(true)
-                                })
-                                .when_some(search_input_style, |this, style| {
-                                    this.refine_style(&style)
-                                })
-                                .when(!has_search_input_style, |this| this.appearance(false)),
-                        ),
+                        .when(!has_search_input_style, |this| {
+                            this.border_b_1().border_color(cx.theme().border).child(
+                                Input::new(&input)
+                                    .with_size(self.options.size)
+                                    .prefix(
+                                        Icon::new(IconName::Search)
+                                            .text_color(cx.theme().muted_foreground),
+                                    )
+                                    .cleanable(true)
+                                    .p_0()
+                                    .appearance(false),
+                            )
+                        }),
                 )
             })
             .when(!loading, |this| {
