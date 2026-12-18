@@ -927,6 +927,9 @@ impl TextMark {
         self.strikethrough |= other.strikethrough;
         self.underline |= other.underline;
         self.code |= other.code;
+        if other.color.is_some() {
+            self.color = other.color;
+        }
         if other.highlight.is_some() {
             self.highlight = other.highlight;
         }

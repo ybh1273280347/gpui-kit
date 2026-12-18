@@ -86,16 +86,34 @@ fn plain_text_root(source: &str) -> Node {
 
 /// Parse Markdown into a tree of nodes.
 pub(crate) fn parse(source: &str, cx: &mut NodeContext) -> Result<ParsedDocument, SharedString> {
+    parse_with_footnote_mode(source, cx, FootnoteMode::Render)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FootnoteMode {
+    Render,
+    /// Let the host's block and inline plugins own editable footnotes.
+    Plugins,
+}
+
+pub(crate) fn parse_with_footnote_mode(
+    source: &str,
+    cx: &mut NodeContext,
+    footnotes: FootnoteMode,
+) -> Result<ParsedDocument, SharedString> {
     let options = cx.markdown_extensions.parse_options();
     let mut root = match to_mdast(source, &options) {
         Some(result) => result?,
-        None => return Ok(ast_to_document(source, plain_text_root(source), cx)),
+        None => plain_text_root(source),
     };
     let mut prose = options;
     prose.constructs.math_text = false;
     prose.constructs.math_flow = false;
     flatten_unclaimed_math(&mut root, source, &prose, cx);
-    Ok(ast_to_document(source, root, cx))
+    if source.contains("**") || source.contains("~~") {
+        super::cjk_emphasis::restore(&mut root, source);
+    }
+    Ok(ast_to_document(source, root, cx, footnotes))
 }
 
 /// Math parsing is on by default, so prose that merely contains two dollar
@@ -353,6 +371,8 @@ fn inline_html_mark(name: &str, attrs: &str) -> Option<TextMark> {
         "s" | "del" | "strike" => TextMark::default().strikethrough(),
         "sup" => TextMark::default().superscript(),
         "sub" => TextMark::default().subscript(),
+        "span" => TextMark::default().color(super::html::foreground_color(None, inline_html_attr(attrs, "style"))?),
+        "font" => TextMark::default().color(super::html::foreground_color(inline_html_attr(attrs, "color"), None)?),
         "mark" => {
             let color = super::html::mark_color_from_values(
                 inline_html_attr(attrs, "color"),
@@ -1634,14 +1654,21 @@ fn html_block_div(node: &Node) -> Option<HtmlBlockDiv> {
     Some(HtmlBlockDiv::Open(align))
 }
 
-fn ast_to_document(source: &str, mut root: mdast::Node, cx: &mut NodeContext) -> ParsedDocument {
+fn ast_to_document(
+    source: &str,
+    mut root: mdast::Node,
+    cx: &mut NodeContext,
+    footnote_mode: FootnoteMode,
+) -> ParsedDocument {
     let mut definitions = BTreeMap::new();
     collect_definitions(&root, &mut definitions);
     for (identifier, definition) in definitions {
         cx.add_ref(identifier.into(), definition);
     }
     let mut footnote_definitions = Vec::new();
-    take_footnote_definitions(&mut root, &mut footnote_definitions);
+    if matches!(footnote_mode, FootnoteMode::Render) {
+        take_footnote_definitions(&mut root, &mut footnote_definitions);
+    }
     let defines_footnotes = !footnote_definitions.is_empty();
     cx.footnotes = Footnotes::new(footnote_definitions);
 
@@ -4182,6 +4209,24 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn foreground_color_marks_survive_markdown_and_html_import() {
+        for source in [
+            r##"Use <span style="color: red">hot</span> and <font color="#0bf">cold</font>."##,
+            r##"<p>Use <span style="color: red">hot</span> and <font color="#0bf">cold</font>.</p>"##,
+        ] {
+            let document = parse(source, &mut NodeContext::default()).unwrap();
+            assert_eq!(document.text().trim_end(), "Use hot and cold.");
+            let paragraph = document.blocks.iter().find_map(first_paragraph).expect("styled prose");
+            let colors = paragraph.children.iter().flat_map(|node| {
+                node.marks.iter().filter_map(|(range, mark)| {
+                    mark.color.map(|color| (&node.text[range.clone()], color))
+                })
+            }).collect::<Vec<_>>();
+            assert_eq!(colors, [("hot", gpui::rgb(0xef4444).into()), ("cold", gpui::rgb(0x00bbff).into())]);
+        }
     }
 
     /// `<q>` is drawn in quotation marks, single ones when nested, in a

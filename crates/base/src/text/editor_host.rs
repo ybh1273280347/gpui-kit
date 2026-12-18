@@ -62,11 +62,28 @@ pub fn parse_markdown(
     source: &str,
     extensions: Arc<MarkdownExtensions>,
 ) -> Result<Vec<BlockNode>, SharedString> {
+    parse_markdown_for_host(source, extensions, markdown::FootnoteMode::Render)
+}
+
+/// Parse editable Markdown, leaving footnote definitions and references to the
+/// host's Markdown extensions rather than generating the read-only footnote list.
+pub fn parse_editable_markdown(
+    source: &str,
+    extensions: Arc<MarkdownExtensions>,
+) -> Result<Vec<BlockNode>, SharedString> {
+    parse_markdown_for_host(source, extensions, markdown::FootnoteMode::Plugins)
+}
+
+fn parse_markdown_for_host(
+    source: &str,
+    extensions: Arc<MarkdownExtensions>,
+    footnotes: markdown::FootnoteMode,
+) -> Result<Vec<BlockNode>, SharedString> {
     let mut cx = NodeContext {
         markdown_extensions: extensions,
         ..Default::default()
     };
-    let parsed = markdown::parse(source, &mut cx)?;
+    let parsed = markdown::parse_with_footnote_mode(source, &mut cx, footnotes)?;
     Ok(Arc::unwrap_or_clone(parsed.blocks))
 }
 

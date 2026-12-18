@@ -198,6 +198,62 @@ pub(super) fn mark_color_from_values(color: Option<&str>, style: Option<&str>) -
     style.and_then(|css_text| parse_mark_color(style_attrs(css_text).get("background-color")?))
 }
 
+pub(super) fn foreground_color(color: Option<&str>, style: Option<&str>) -> Option<Hsla> {
+    color.and_then(parse_foreground_color).or_else(|| {
+        let styles = style_attrs(style?);
+        parse_foreground_color(styles.get("color")?)
+    })
+}
+
+// Folio's named foreground colors retain the palette used when editing and
+// serializing existing documents. Background mark colors have their own defaults.
+fn parse_foreground_color(value: &str) -> Option<Hsla> {
+    let value = value.trim();
+    if let Some(hex) = value.strip_prefix('#') {
+        if matches!(hex.len(), 3 | 4) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            let mut expanded = String::from("#");
+            for ch in hex.chars() {
+                expanded.push(ch);
+                expanded.push(ch);
+            }
+            return gpui::Rgba::try_from(expanded.as_str()).ok().map(Into::into);
+        }
+        return gpui::Rgba::try_from(value).ok().map(Into::into);
+    }
+    let lower = value.to_ascii_lowercase();
+    if let Some((inner, alpha)) = lower.strip_suffix(')').and_then(|call| {
+        call.strip_prefix("rgb(").map(|inner| (inner, false))
+            .or_else(|| call.strip_prefix("rgba(").map(|inner| (inner, true)))
+    }) {
+        let mut values = inner.split(',').map(str::trim);
+        let mut channel = || Some(values.next()?.parse::<u8>().ok()? as f32 / 255.0);
+        let (r, g, b) = (channel()?, channel()?, channel()?);
+        let a = if alpha { values.next()?.parse::<f32>().ok()? } else { 1.0 };
+        return (a.is_finite() && values.next().is_none()).then(|| gpui::Rgba { r, g, b, a: a.clamp(0.0, 1.0) }.into());
+    }
+    Some(gpui::rgb(match lower.as_str() {
+        "red" => 0xef4444,
+        "orange" => 0xf97316,
+        "amber" => 0xd97706,
+        "lime" => 0x84cc16,
+        "green" => 0x22c55e,
+        "teal" => 0x14b8a6,
+        "cyan" | "aqua" => 0x06b6d4,
+        "indigo" => 0x6366f1,
+        "purple" => 0xa855f7,
+        "violet" => 0x8b5cf6,
+        "pink" => 0xec4899,
+        "magenta" | "fuchsia" => 0xd946ef,
+        "brown" => 0x92400e,
+        "gray" | "grey" => 0x6b7280,
+        "silver" => 0x9ca3af,
+        "maroon" => 0x991b1b,
+        "navy" => 0x1e3a8a,
+        "olive" => 0x65a30d,
+        _ => return parse_mark_color(value),
+    }).into())
+}
+
 fn parse_mark_color(value: &str) -> Option<Hsla> {
     if value.starts_with('#') {
         return gpui::Rgba::try_from(value).ok().map(Into::into);
@@ -445,6 +501,14 @@ fn parse_paragraph(paragraph: &mut HtmlParagraph, node: &Rc<Node>) {
             }
             local_name!("code") => {
                 merge_children_with_mark(node, paragraph, Some(TextMark::default().code()));
+            }
+            local_name!("span") => {
+                let style = attr_value(&attrs, local_name!("style"));
+                merge_children_with_mark(node, paragraph, foreground_color(None, style.as_deref()).map(|color| TextMark::default().color(color)));
+            }
+            local_name!("font") => {
+                let color = attr_value(&attrs, local_name!("color"));
+                merge_children_with_mark(node, paragraph, foreground_color(color.as_deref(), None).map(|color| TextMark::default().color(color)));
             }
             local_name!("mark") => {
                 let color = mark_color(&attrs).unwrap_or_else(default_mark_color);

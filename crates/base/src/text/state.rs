@@ -1534,6 +1534,12 @@ pub(crate) struct ParsedContent {
     pub(crate) node_cx: node::NodeContext,
 }
 
+impl ParsedContent {
+    fn parses_whole(&self) -> bool {
+        self.document.parses_whole() || !self.node_cx.link_refs.is_empty()
+    }
+}
+
 struct UpdateFuture {
     format: TextViewFormat,
     content: ParsedContent,
@@ -1672,7 +1678,7 @@ impl ParsedUpdate {
         let whole_append = options.append
             && result
                 .as_ref()
-                .is_ok_and(|content| content.document.parses_whole());
+                .is_ok_and(ParsedContent::parses_whole);
         Self {
             revision: options.revision,
             full_parse: !options.append || whole_append,
@@ -1717,7 +1723,7 @@ fn parse_content(
         ..NodeContext::default()
     };
 
-    if options.append && content.document.parses_whole() {
+    if options.append && content.parses_whole() {
         return parse_whole_append(content, options);
     }
 
@@ -1783,9 +1789,8 @@ fn parse_content(
     }?;
 
     if options.append {
-        // The appended text defines a footnote, whose references may come
-        // before it.
-        if new_document.parses_whole() {
+        // A newly defined footnote or link may change earlier references.
+        if new_document.parses_whole() || !node_cx.link_refs.is_empty() {
             return parse_whole_append(content, options);
         }
         let blocks = Arc::make_mut(&mut content.document.blocks);
@@ -1796,6 +1801,7 @@ fn parse_content(
         content.document.source = source.into();
     } else {
         content.document = new_document;
+        content.node_cx = node_cx;
     }
 
     Ok(content)
@@ -1836,6 +1842,7 @@ fn parse_whole_append(
         }
     }
     content.document = document;
+    content.node_cx = node_cx;
     Ok(content)
 }
 
@@ -2600,6 +2607,32 @@ mod tests {
             parsed.read_with(cx, |state, _| state.source())
         );
         assert_eq!(parsed_blocks(&streamed, cx), parsed_blocks(&parsed, cx));
+    }
+
+    #[gpui::test]
+    fn streaming_link_definitions_match_a_full_parse(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        for chunks in [
+            ["[guide] works.\n\nMore text.", "\n\n[guide]: https://example.com/guide\n"],
+            ["[guide]: https://example.com/guide\n\nMore text.", "\n\n[guide] works.\n"],
+        ] {
+            let streamed = cx.update(|cx| cx.new(|cx| TextViewState::markdown(chunks[0], cx)));
+            cx.run_until_parked();
+            streamed.update(cx, |state, cx| state.push_str(chunks[1], cx));
+            cx.run_until_parked();
+            let source = chunks.concat();
+            let full = cx.update(|cx| cx.new(|cx| TextViewState::markdown(&source, cx)));
+            cx.run_until_parked();
+            let text = |state: &Entity<TextViewState>, cx: &mut TestAppContext| {
+                state.read_with(cx, |state, _| state.rendered_text().as_str().to_owned())
+            };
+            assert_eq!(text(&streamed, cx), text(&full, cx));
+            let rendered = text(&streamed, cx);
+            assert!(rendered.contains("guide works.") && !rendered.contains("[guide]"));
+            streamed.read_with(cx, |state, _| {
+                assert_eq!(state.parsed_content.node_cx.link_refs["guide"].url.as_ref(), "https://example.com/guide");
+            });
+        }
     }
 
     #[gpui::test]
