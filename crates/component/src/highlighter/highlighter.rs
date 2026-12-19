@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::Duration;
 use sum_tree::Bias;
 use tree_sitter::{
-    InputEdit, ParseOptions, Parser, Point, Query, QueryCursor, QueryCursorOptions,
-    QueryCursorState, StreamingIterator, Tree,
+    InputEdit, ParseOptions, Parser, Query, QueryCursor, QueryCursorOptions, QueryCursorState,
+    StreamingIterator, Tree,
 };
 use web_time::Instant;
 
@@ -352,14 +352,8 @@ pub struct SyntaxHighlighter {
     /// The compiled injections query with precomputed pattern metadata.
     injections_query: Option<Arc<CompiledInjectionsQuery>>,
 
-    locals_pattern_index: usize,
-    highlights_pattern_index: usize,
-    // highlight_indices: Vec<Option<Highlight>>,
-    non_local_variable_patterns: Vec<bool>,
-    local_scope_capture_index: Option<u32>,
-    local_def_capture_index: Option<u32>,
-    local_def_value_capture_index: Option<u32>,
-    local_ref_capture_index: Option<u32>,
+    // An edited tree can seed the next parse but cannot supply current tokens.
+    parse_pending: bool,
 
     /// The last parsed source text.
     text: Rope,
@@ -1174,13 +1168,7 @@ impl SyntaxHighlighter {
             query: None,
             capture_names: Vec::new(),
             injections_query: None,
-            locals_pattern_index: 0,
-            highlights_pattern_index: 0,
-            non_local_variable_patterns: Vec::new(),
-            local_scope_capture_index: None,
-            local_def_capture_index: None,
-            local_def_value_capture_index: None,
-            local_ref_capture_index: None,
+            parse_pending: false,
             text: Rope::new(),
             parser: Parser::new(),
             tree: None,
@@ -1221,70 +1209,11 @@ impl SyntaxHighlighter {
         parser
             .set_language(&grammar)
             .context("parse set_language")?;
-
-        // Concatenate the query strings, keeping track of the start offset of each section.
-        let mut query_source = String::new();
-        query_source.push_str(&config.injections);
-        let locals_query_offset = query_source.len();
-        query_source.push_str(&config.locals);
-        let highlights_query_offset = query_source.len();
-        query_source.push_str(&config.highlights);
-
-        // Construct a single query by concatenating the three query strings, but record the
-        // range of pattern indices that belong to each individual string.
-        let mut query = Query::new(&grammar, &query_source).context("new query")?;
-
-        let mut locals_pattern_index = 0;
-        let mut highlights_pattern_index = 0;
-        for i in 0..(query.pattern_count()) {
-            let pattern_offset = query.start_byte_for_pattern(i);
-            if pattern_offset < highlights_query_offset {
-                if pattern_offset < highlights_query_offset {
-                    highlights_pattern_index += 1;
-                }
-                if pattern_offset < locals_query_offset {
-                    locals_pattern_index += 1;
-                }
-            }
-        }
-
+        let query = config
+            .highlight_configuration(grammar.clone(), false)?
+            .query;
         let injections_query =
             CompiledInjectionsQuery::new(&grammar, &config.injections).map(Arc::new);
-
-        // Injection layers are computed separately during parsing, so do not
-        // emit injection captures from the main highlight query.
-        for pattern_index in 0..locals_pattern_index {
-            query.disable_pattern(pattern_index);
-        }
-
-        // Find all of the highlighting patterns that are disabled for nodes that
-        // have been identified as local variables.
-        let non_local_variable_patterns = (0..query.pattern_count())
-            .map(|i| {
-                query
-                    .property_predicates(i)
-                    .iter()
-                    .any(|(prop, positive)| !*positive && prop.key.as_ref() == "local")
-            })
-            .collect();
-
-        // Store the numeric ids for all of the special captures.
-        let mut local_def_capture_index = None;
-        let mut local_def_value_capture_index = None;
-        let mut local_ref_capture_index = None;
-        let mut local_scope_capture_index = None;
-        for (i, name) in query.capture_names().iter().enumerate() {
-            let i = Some(i as u32);
-            match *name {
-                "local.definition" => local_def_capture_index = i,
-                "local.definition-value" => local_def_value_capture_index = i,
-                "local.reference" => local_ref_capture_index = i,
-                "local.scope" => local_scope_capture_index = i,
-                _ => {}
-            }
-        }
-
-        // let highlight_indices = vec![None; query.capture_names().len()];
         let capture_names = query
             .capture_names()
             .iter()
@@ -1297,13 +1226,7 @@ impl SyntaxHighlighter {
             capture_names,
             injections_query,
 
-            locals_pattern_index,
-            highlights_pattern_index,
-            non_local_variable_patterns,
-            local_scope_capture_index,
-            local_def_capture_index,
-            local_def_value_capture_index,
-            local_ref_capture_index,
+            parse_pending: false,
             text: Rope::new(),
             parser,
             tree: None,
@@ -1342,8 +1265,11 @@ impl SyntaxHighlighter {
     /// Apply only the structural `edit` to the existing tree and update the stored text,
     /// without re-parsing.
     pub fn edit_tree(&mut self, edit: Option<InputEdit>, text: &Rope) {
+        self.parse_pending = true;
         if let (Some(edit), Some(tree)) = (edit, self.tree.as_mut()) {
             tree.edit(&edit);
+        } else {
+            self.tree = None;
         }
         self.edit_injection_layers(edit.as_ref());
         self.text = text.clone();
@@ -1544,7 +1470,7 @@ impl SyntaxHighlighter {
         text: &Rope,
         timeout: Option<Duration>,
     ) -> bool {
-        if self.text.eq(text) {
+        if self.text.eq(text) && !self.parse_pending {
             return true;
         }
         self.invalidate_cache();
@@ -1556,32 +1482,22 @@ impl SyntaxHighlighter {
         }
 
         let edits_were_empty = edits.is_empty();
-        let full_edit;
-        let edits = if edits_were_empty {
+        if edits_were_empty {
+            // No edit coordinates means a full replacement. No old node can
+            // be assumed to describe a byte of the replacement text.
+            self.tree = None;
             self.edit_injection_layers(None);
-            full_edit = [InputEdit {
-                start_byte: 0,
-                old_end_byte: 0,
-                new_end_byte: text.len(),
-                start_position: Point::new(0, 0),
-                old_end_position: Point::new(0, 0),
-                new_end_position: Point::new(0, 0),
-            }];
-            &full_edit[..]
         } else {
             for edit in edits {
                 self.edit_injection_layers(Some(edit));
             }
-            edits
-        };
+        }
 
-        let had_tree = self.tree.is_some();
-        let mut old_tree = self
-            .tree
-            .take()
-            .unwrap_or_else(|| self.parser.parse("", None).unwrap());
-        for edit in edits {
-            old_tree.edit(edit);
+        let mut old_tree = self.tree.take();
+        if let Some(tree) = &mut old_tree {
+            for edit in edits {
+                tree.edit(edit);
+            }
         }
 
         let mut timed_out = false;
@@ -1602,7 +1518,7 @@ impl SyntaxHighlighter {
         let options = ParseOptions::new().progress_callback(&mut progress);
         let new_tree = self.parser.parse_with_options(
             &mut move |offset, _| parse_input_bytes(text, offset),
-            Some(&old_tree),
+            old_tree.as_ref(),
             Some(options),
         );
 
@@ -1610,25 +1526,26 @@ impl SyntaxHighlighter {
             // Reset the parser so the next edit does not attempt to resume this
             // cancelled parse on different text.
             self.parser.reset();
-            // Restore the old tree so highlighting continues with stale data.
-            self.tree = Some(old_tree);
+            self.parse_pending = true;
+            self.tree = old_tree;
             self.text = text.clone();
             return false;
         }
 
         let new_tree = new_tree.unwrap();
-        let host_changed_ranges =
-            if had_tree && !edits_were_empty && self.injections_query.is_some() {
-                let changed = collect_changed_ranges(&old_tree, &new_tree);
-                self.mark_dirty_injection_layers(&changed);
-                if !changed.is_empty() {
-                    self.pending_dirty_ranges.extend(changed.iter().cloned());
-                    merge_ranges(&mut self.pending_dirty_ranges);
-                }
-                changed
-            } else {
-                Vec::new()
-            };
+        let host_changed_ranges = if let Some(old_tree) = old_tree.as_ref()
+            && self.injections_query.is_some()
+        {
+            let changed = collect_changed_ranges(old_tree, &new_tree);
+            self.mark_dirty_injection_layers(&changed);
+            if !changed.is_empty() {
+                self.pending_dirty_ranges.extend(changed.iter().cloned());
+                merge_ranges(&mut self.pending_dirty_ranges);
+            }
+            changed
+        } else {
+            Vec::new()
+        };
 
         self.tree = Some(new_tree.clone());
         self.text = text.clone();
@@ -1636,12 +1553,14 @@ impl SyntaxHighlighter {
         // lets every layer run to completion like the host grammar.
         let injection_timeout = timeout.map(|_| INJECTION_PARSE_TIMEOUT);
         let remaining_budget = timeout.map(|budget| budget.saturating_sub(start.elapsed()));
-        self.update_injection_layers(
+        let complete = self.update_injection_layers(
             &new_tree,
             &host_changed_ranges,
             injection_timeout,
             remaining_budget,
-        )
+        );
+        self.parse_pending = !complete;
+        complete
     }
 
     /// Returns the data needed to compute injection layers on a background thread.
@@ -1781,8 +1700,8 @@ impl SyntaxHighlighter {
         }
 
         let grammar = LanguageRegistry::singleton().grammar(language_name).ok()?;
-        let query = match Query::new(&grammar, &config.highlights) {
-            Ok(query) => Arc::new(CompiledHighlightQuery::new(query)),
+        let query = match config.highlight_configuration(grammar, false) {
+            Ok(compiled) => Arc::new(CompiledHighlightQuery::new(compiled.query)),
             Err(error) => {
                 tracing::error!(
                     "failed to build injection query for {:?}: {:?}",
@@ -2316,6 +2235,7 @@ impl SyntaxHighlighter {
         }
 
         self.tree = Some(tree);
+        self.parse_pending = false;
         self.set_injections(injections);
     }
 
@@ -3403,7 +3323,7 @@ impl SyntaxHighlighter {
         range: &Range<usize>,
         theme: &dyn gpui_base::input::HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
-        let Some(tree) = &self.tree else {
+        let Some(tree) = self.tree.as_ref().filter(|_| !self.parse_pending) else {
             return vec![(range.start..range.end, HighlightStyle::default())];
         };
         let Some(query) = &self.query else {
@@ -3867,6 +3787,7 @@ fn merge_highlight_style(style: &mut HighlightStyle, other: &HighlightStyle) {
 #[cfg(test)]
 mod tests {
     use gpui::Hsla;
+    use tree_sitter::Point;
 
     use super::*;
     use crate::Colorize as _;
@@ -3944,7 +3865,7 @@ mod tests {
     /// or text shaping panics on multi-byte characters.
     #[cfg(feature = "tree-sitter-languages")]
     #[test]
-    fn test_stale_tree_styles_snap_to_char_boundaries() {
+    fn stale_tree_stays_unstyled_until_the_current_text_is_parsed() {
         let mut highlighter = SyntaxHighlighter::new("markdown");
         let old = Rope::from("# hello world\n*emphasis* and `code` here\n");
         assert!(highlighter.update(None, &old, None));
@@ -3957,13 +3878,14 @@ mod tests {
 
         let theme = HighlightTheme::default_dark();
         let styles = highlighter.styles(&(0..new.len()), theme.as_ref());
-        assert!(!styles.is_empty());
-        for (range, _) in &styles {
-            assert!(
-                new.is_char_boundary(range.start) && new.is_char_boundary(range.end),
-                "style range {range:?} is not on char boundaries of the current text"
-            );
-        }
+        assert_eq!(styles, vec![(0..new.len(), HighlightStyle::default())]);
+        assert!(highlighter.update(None, &new, None));
+        let mut fresh = SyntaxHighlighter::new("markdown");
+        assert!(fresh.update(None, &new, None));
+        assert_eq!(
+            highlighter.styles(&(0..new.len()), theme.as_ref()),
+            fresh.styles(&(0..new.len()), theme.as_ref())
+        );
     }
 
     #[cfg(feature = "tree-sitter-languages")]

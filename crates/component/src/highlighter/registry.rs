@@ -15,7 +15,7 @@ use anyhow::Result;
 
 use crate::{ActiveTheme, DEFAULT_THEME_COLORS, ThemeMode, highlighter::languages};
 
-pub(super) const HIGHLIGHT_NAMES: [&str; 41] = [
+pub(crate) const HIGHLIGHT_NAMES: [&str; 51] = [
     "attribute",
     "boolean",
     "comment",
@@ -57,6 +57,16 @@ pub(super) const HIGHLIGHT_NAMES: [&str; 41] = [
     "variable",
     "variable.special",
     "variant",
+    "character",
+    "escape",
+    "import",
+    "module",
+    "namespace",
+    "comment.documentation",
+    "text.reference",
+    "text.uri",
+    "variable.member",
+    "variable.builtin",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +83,22 @@ pub struct LanguageConfig {
 pub type GrammarConfig = LanguageConfig;
 
 impl LanguageConfig {
+    /// The incremental editor parses nested languages separately so offscreen
+    /// layers can be deferred. Block highlighting delegates them to the iterator.
+    pub(crate) fn highlight_configuration(
+        &self,
+        grammar: tree_sitter::Language,
+        include_layers: bool,
+    ) -> Result<tree_sitter_highlight::HighlightConfiguration> {
+        Ok(tree_sitter_highlight::HighlightConfiguration::new(
+            grammar,
+            self.name.to_string(),
+            &self.highlights,
+            if include_layers { &self.injections } else { "" },
+            if include_layers { &self.locals } else { "" },
+        )?)
+    }
+
     pub fn new(
         name: impl Into<SharedString>,
         language: tree_sitter::Language,
@@ -251,7 +277,7 @@ impl SyntaxColors {
             "attribute" => self.attribute,
             "boolean" => self.boolean,
             "comment" => self.comment,
-            "comment.doc" => self.comment_doc,
+            "comment.doc" | "comment.documentation" => self.comment_doc,
             "constant" => self.constant,
             "constructor" => self.constructor,
             "embedded" => self.embedded,
@@ -260,23 +286,23 @@ impl SyntaxColors {
             "enum" => self.enum_,
             "function" => self.function,
             "hint" => self.hint,
-            "keyword" => self.keyword,
+            "keyword" | "import" => self.keyword,
             "label" => self.label,
-            "link_text" => self.link_text,
-            "link_uri" => self.link_uri,
+            "link_text" | "text.reference" => self.link_text,
+            "link_uri" | "text.uri" => self.link_uri,
             "number" => self.number,
             "operator" => self.operator,
             "predictive" => self.predictive,
             "preproc" => self.preproc,
             "primary" => self.primary,
-            "property" => self.property,
+            "property" | "variable.member" => self.property,
             "punctuation" => self.punctuation,
             "punctuation.bracket" => self.punctuation_bracket,
             "punctuation.delimiter" => self.punctuation_delimiter,
             "punctuation.list_marker" => self.punctuation_list_marker,
             "punctuation.special" => self.punctuation_special,
-            "string" => self.string,
-            "string.escape" => self.string_escape,
+            "string" | "character" => self.string,
+            "string.escape" | "escape" => self.string_escape,
             "string.regex" => self.string_regex,
             "string.special" => self.string_special,
             "string.special.symbol" => self.string_special_symbol,
@@ -285,9 +311,9 @@ impl SyntaxColors {
             "text.code.span" => self.text_code_span,
             "text.literal" => self.text_literal,
             "title" => self.title,
-            "type" => self.type_,
+            "type" | "module" | "namespace" => self.type_,
             "variable" => self.variable,
-            "variable.special" => self.variable_special,
+            "variable.special" | "variable.builtin" => self.variable_special,
             "variant" => self.variant,
             _ => None,
         }

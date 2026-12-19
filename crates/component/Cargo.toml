@@ -23,7 +23,7 @@ gpui-fast = ["dep:gpui-fast", "gpui-base/gpui-fast", "gpui-kit-assets/gpui-fast"
 test-support = ["gpui?/test-support", "gpui-base/test-support", "gpui-fast?/test-support"]
 decimal = ["gpui-base/decimal"]
 inspector = ["gpui_macros/inspector", "gpui?/inspector", "gpui-base/inspector", "gpui-fast?/inspector"]
-tree-sitter = ["dep:tree-sitter", "dep:tree-sitter-json"]
+tree-sitter = ["dep:tree-sitter", "dep:tree-sitter-json", "dep:tree-sitter-highlight"]
 # Syntax highlighting for Markdown, Input and Diff from syntect and bat's
 # syntax collection: about 200 languages for a few megabytes, against tens for
 # the full tree-sitter set. Regex-based and line-oriented, so it has no syntax
@@ -51,6 +51,9 @@ speech = [
 
 # For syntax highlighting in Markdown and CodeEditor.
 tree-sitter-languages = [
+    "tree-sitter-latex",
+    "tree-sitter-mermaid",
+    "tree-sitter-powershell",
     "tree-sitter-astro",
     "tree-sitter-bash",
     "tree-sitter-c",
@@ -174,6 +177,10 @@ two-face = { workspace = true, optional = true }
 web-time.workspace = true
 
 tree-sitter = { version = "0.27.2", optional = true }
+tree-sitter-highlight = { version = "0.27.3", optional = true }
+tree-sitter-latex = { package = "codebook-tree-sitter-latex", version = "0.6.1", optional = true }
+tree-sitter-mermaid = { version = "0.3.7", optional = true }
+tree-sitter-powershell = { version = "0.26.6", optional = true }
 tree-sitter-astro-next = { version="0.1.1", optional = true }
 tree-sitter-css = { version = "0.23.2", optional = true }
 tree-sitter-diff = { version = "0.1.0", optional = true }

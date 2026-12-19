@@ -31,6 +31,8 @@ mod highlighter;
 mod languages;
 #[cfg(feature = "tree-sitter")]
 mod registry;
+#[cfg(feature = "tree-sitter")]
+pub(crate) use registry::HIGHLIGHT_NAMES;
 
 #[cfg(feature = "tree-sitter")]
 pub(crate) use highlighter::parse_input_bytes;

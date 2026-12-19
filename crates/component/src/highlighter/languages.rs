@@ -4,6 +4,12 @@ use crate::highlighter::GrammarConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_iterator::Sequence)]
 pub enum Language {
+    #[cfg(feature = "tree-sitter-latex")]
+    Latex,
+    #[cfg(feature = "tree-sitter-mermaid")]
+    Mermaid,
+    #[cfg(feature = "tree-sitter-powershell")]
+    Powershell,
     Json,
     Plain,
     #[cfg(feature = "tree-sitter-astro")]
@@ -139,6 +145,12 @@ impl Language {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Json => "json",
+            #[cfg(feature = "tree-sitter-latex")]
+            Self::Latex => "latex",
+            #[cfg(feature = "tree-sitter-mermaid")]
+            Self::Mermaid => "mermaid",
+            #[cfg(feature = "tree-sitter-powershell")]
+            Self::Powershell => "powershell",
             Self::Plain => "text",
             #[cfg(feature = "tree-sitter-astro")]
             Self::Astro => "astro",
@@ -224,10 +236,16 @@ impl Language {
         match s {
             "text" | "plain" | "plaintext" => Some(Self::Plain),
             "json" | "jsonc" => Some(Self::Json),
+            #[cfg(feature = "tree-sitter-latex")]
+            "latex" | "tex" => Some(Self::Latex),
+            #[cfg(feature = "tree-sitter-mermaid")]
+            "mermaid" | "mmd" => Some(Self::Mermaid),
+            #[cfg(feature = "tree-sitter-powershell")]
+            "powershell" | "ps1" | "pwsh" => Some(Self::Powershell),
             #[cfg(feature = "tree-sitter-astro")]
             "astro" => Some(Self::Astro),
             #[cfg(all(feature = "tree-sitter-bash", not(target_family = "wasm")))]
-            "bash" | "sh" => Some(Self::Bash),
+            "bash" | "sh" | "shell" | "zsh" => Some(Self::Bash),
             #[cfg(all(feature = "tree-sitter-c", not(target_family = "wasm")))]
             "c" => Some(Self::C),
             #[cfg(all(feature = "tree-sitter-cmake", not(target_family = "wasm")))]
@@ -235,7 +253,7 @@ impl Language {
             #[cfg(all(feature = "tree-sitter-cpp", not(target_family = "wasm")))]
             "cpp" | "c++" => Some(Self::Cpp),
             #[cfg(all(feature = "tree-sitter-csharp", not(target_family = "wasm")))]
-            "csharp" | "cs" => Some(Self::CSharp),
+            "csharp" | "cs" | "c#" => Some(Self::CSharp),
             #[cfg(feature = "tree-sitter-css")]
             "css" | "scss" => Some(Self::Css),
             #[cfg(feature = "tree-sitter-diff")]
@@ -255,7 +273,7 @@ impl Language {
             #[cfg(feature = "tree-sitter-java")]
             "java" => Some(Self::Java),
             #[cfg(feature = "tree-sitter-javascript")]
-            "javascript" | "js" => Some(Self::JavaScript),
+            "javascript" | "js" | "mjs" | "cjs" => Some(Self::JavaScript),
             #[cfg(feature = "tree-sitter-jsdoc")]
             "jsdoc" => Some(Self::JsDoc),
             #[cfg(feature = "tree-sitter-kotlin")]
@@ -289,7 +307,7 @@ impl Language {
             #[cfg(feature = "tree-sitter-toml")]
             "toml" => Some(Self::Toml),
             #[cfg(feature = "tree-sitter-tsx")]
-            "tsx" => Some(Self::Tsx),
+            "tsx" | "jsx" => Some(Self::Tsx),
             #[cfg(feature = "tree-sitter-typescript")]
             "typescript" | "ts" => Some(Self::TypeScript),
             #[cfg(feature = "tree-sitter-yaml")]
@@ -416,6 +434,27 @@ impl Language {
     pub(super) fn config(&self) -> GrammarConfig {
         let (language, query, injection, locals) = match self {
             Self::Plain => return GrammarConfig::plain(self.name()),
+            #[cfg(feature = "tree-sitter-latex")]
+            Self::Latex => (
+                tree_sitter_latex::LANGUAGE,
+                include_str!("languages/latex/highlights.scm"),
+                "",
+                "",
+            ),
+            #[cfg(feature = "tree-sitter-mermaid")]
+            Self::Mermaid => (
+                tree_sitter_mermaid::LANGUAGE,
+                tree_sitter_mermaid::HIGHLIGHTS_QUERY,
+                "",
+                "",
+            ),
+            #[cfg(feature = "tree-sitter-powershell")]
+            Self::Powershell => (
+                tree_sitter_powershell::LANGUAGE,
+                tree_sitter_powershell::HIGHLIGHTS_QUERY,
+                "",
+                "",
+            ),
             Self::Json => (
                 tree_sitter_json::LANGUAGE,
                 include_str!("languages/json/highlights.scm"),

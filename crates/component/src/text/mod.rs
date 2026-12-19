@@ -23,12 +23,10 @@ use std::collections::HashMap;
 
 use gpui::Styled as _;
 #[cfg(feature = "tree-sitter")]
-use gpui_base::input::{InputEdit, Point, RopeExt as _};
-#[cfg(feature = "tree-sitter")]
-use ropey::Rope;
+use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 
 #[cfg(feature = "tree-sitter")]
-use crate::highlighter::{LanguageRegistry, SyntaxHighlighter};
+use crate::highlighter::{HIGHLIGHT_NAMES, LanguageRegistry};
 
 #[cfg(test)]
 mod window_selection;
@@ -88,40 +86,85 @@ pub(crate) fn component_code_block_highlighter(
 + Send
 + Sync
 + 'static {
+    // Keep a parser per worker and compile only languages actually encountered,
+    // including languages injected by HTML and Markdown.
+    type Configs = HashMap<gpui::SharedString, std::cell::OnceCell<Option<HighlightConfiguration>>>;
+    thread_local! {
+        static CACHE: RefCell<(u64, Configs, Highlighter)> =
+            RefCell::new((u64::MAX, HashMap::new(), Highlighter::new()));
+    }
     move |block| {
-        thread_local! {
-            static HIGHLIGHTERS: RefCell<HashMap<gpui::SharedString, SyntaxHighlighter>> =
-                RefCell::new(HashMap::new());
-        }
-
         let Some(lang) = block.lang() else {
             return Vec::new();
         };
-        let code = block.code();
-        HIGHLIGHTERS.with(|cache| {
-            let mut cache = cache.borrow_mut();
-            let highlighter = cache
-                .entry(lang.clone())
-                .or_insert_with(|| SyntaxHighlighter::new(lang.as_ref()));
-            if let Some(config) = LanguageRegistry::singleton().language(lang.as_ref())
-                && highlighter.language() != &config.name
-            {
-                *highlighter = SyntaxHighlighter::new(lang.as_ref());
+        let registry = LanguageRegistry::singleton();
+        CACHE.with_borrow_mut(|(generation, configs, parser)| {
+            let current = registry.generation();
+            if *generation != current {
+                *configs = registry
+                    .languages()
+                    .into_iter()
+                    .map(|name| (name, Default::default()))
+                    .collect();
+                *generation = current;
             }
-
-            let old_end_byte = highlighter.text().len();
-            let old_end_position = highlighter.text().offset_to_point(old_end_byte);
-            let code_rope = Rope::from_str(code.as_ref());
-            let edit = InputEdit {
-                start_byte: 0,
-                old_end_byte,
-                new_end_byte: code.len(),
-                start_position: Point::new(0, 0),
-                old_end_position,
-                new_end_position: code_rope.offset_to_point(code.len()),
+            let resolve = |name: &str| {
+                let name = registry.editing_language_name(name);
+                let slot = configs.get(&name)?;
+                slot.get_or_init(|| {
+                    let config = registry.language(&name)?;
+                    if !registry.has_parser(&name) {
+                        return None;
+                    }
+                    let compiled = registry
+                        .grammar(&name)
+                        .and_then(|grammar| config.highlight_configuration(grammar, true));
+                    match compiled {
+                        Ok(mut config) => {
+                            config.configure(&HIGHLIGHT_NAMES);
+                            Some(config)
+                        }
+                        Err(error) => {
+                            tracing::warn!(%name, %error, "Cannot compile code block grammar");
+                            None
+                        }
+                    }
+                })
+                .as_ref()
             };
-            highlighter.update_input(Some(edit), &code_rope, None);
-            highlighter.styles(&(0..code.len()), highlight_theme.as_ref())
+            let Some(config) = resolve(&lang) else {
+                return Vec::new();
+            };
+            let code = block.code();
+            let events = match parser.highlight(config, code.as_bytes(), None, None, resolve) {
+                Ok(events) => events,
+                Err(error) => {
+                    tracing::warn!(%lang, %error, "Cannot parse code block");
+                    return Vec::new();
+                }
+            };
+            let mut stack = Vec::new();
+            let mut styles = Vec::new();
+            for event in events {
+                match event {
+                    Ok(HighlightEvent::HighlightStart(id)) => {
+                        stack.push(highlight_theme.style.syntax.style_for_index(id.0));
+                    }
+                    Ok(HighlightEvent::HighlightEnd) => {
+                        stack.pop();
+                    }
+                    Ok(HighlightEvent::Source { start, end }) => {
+                        if let Some(style) = stack.iter().rev().flatten().next() {
+                            styles.push((start..end, *style));
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%lang, %error, "Cannot highlight code block");
+                        return Vec::new();
+                    }
+                }
+            }
+            styles
         })
     }
 }
@@ -265,6 +308,40 @@ mod tests {
         use gpui_base::text::CodeBlock;
 
         use crate::highlighter::{HighlightTheme, LanguageConfig, LanguageRegistry};
+
+        #[cfg(all(feature = "tree-sitter-languages", not(target_family = "wasm")))]
+        #[test]
+        fn fenced_languages_emit_visible_tokens() {
+            let highlight =
+                super::super::component_code_block_highlighter(HighlightTheme::default_dark());
+            let check = |language: &'static str, source: &'static str| {
+                let block = CodeBlock::from_code(source, Some(language));
+                assert!(
+                    highlight(&block)
+                        .iter()
+                        .any(|(span, style)| !span.is_empty() && style.color.is_some()),
+                    "{language} produced no visible tokens"
+                );
+            };
+            check("rust", "fn main() {}");
+            check("python", "def main(): return 1");
+            check("javascript", "const x = 42;");
+            check("typescript", "let x: number = 42;");
+            check("tsx", "const el = <div />;");
+            check("c", "int main(void) { return 0; }");
+            check("cpp", "class Foo {};");
+            check("csharp", "class Foo {}");
+            check("java", "public class Foo {}");
+            check("go", "package main\nfunc main() {}");
+            check("bash", "echo \"hello\"");
+            check("powershell", "Write-Host \"hello\"");
+            check("html", "<div>hello</div>");
+            check("css", "body { color: red; }");
+            check("sql", "SELECT 42;");
+            check("latex", r"\section{Hello}");
+            check("markdown", "# Title\n");
+            check("mermaid", "graph TD\n A --> B\n");
+        }
 
         fn register_json(lang: &SharedString) {
             LanguageRegistry::singleton().register(
