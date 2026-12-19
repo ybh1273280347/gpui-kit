@@ -3,7 +3,8 @@ use std::{rc::Rc, sync::Arc};
 use crate::{ActiveTheme, Sizable, Size};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, Global, Hsla, IntoElement, Pixels, Radians,
-    Render, RenderOnce, SharedString, StyleRefinement, Styled, Svg, Transformation, Window,
+    Render, RenderOnce, SharedString, StyleRefinement, Styled, Svg, TimedTransformation,
+    Transformation, Window,
     prelude::FluentBuilder as _, svg,
 };
 pub use gpui_kit_assets::IconNamed;
@@ -148,7 +149,7 @@ pub struct Icon {
     source: IconSource,
     text_color: Option<Hsla>,
     size: Option<Size>,
-    transformation: Option<Transformation>,
+    transformation: Option<TimedTransformation>,
 }
 
 impl Default for Icon {
@@ -223,6 +224,13 @@ impl Icon {
 
     /// Set the SVG transformation, replacing any previous transformation or rotation.
     pub fn transform(mut self, transformation: gpui::Transformation) -> Self {
+        self.transformation = Some(transformation.into());
+        self
+    }
+
+    /// Animate the SVG in the scene, replacing any previous transformation.
+    /// The animation does not change layout or hit testing.
+    pub fn with_timed_transformation(mut self, transformation: TimedTransformation) -> Self {
         self.transformation = Some(transformation);
         self
     }
@@ -234,9 +242,8 @@ impl Icon {
     /// Rotate the icon by the given angle
     ///
     /// Replaces any previous transformation or rotation.
-    pub fn rotate(mut self, radians: impl Into<Radians>) -> Self {
-        self.transformation = Some(Transformation::rotate(radians));
-        self
+    pub fn rotate(self, radians: impl Into<Radians>) -> Self {
+        self.transform(Transformation::rotate(radians))
     }
 
     fn resolved(mut self, cx: &App) -> Self {
@@ -273,7 +280,7 @@ impl Icon {
                 IconSource::Data(data) => this.data(&data),
             })
             .when_some(self.transformation, |this, transformation| {
-                this.with_transformation(transformation)
+                this.with_timed_transformation(transformation)
             })
     }
 }
@@ -345,7 +352,7 @@ mod tests {
         };
         assert_eq!(copy.as_ref(), SVG);
         assert!(Arc::ptr_eq(original, copy));
-        assert_eq!(cloned.transformation, Some(transformation));
+        assert_eq!(cloned.transformation, Some(transformation.into()));
         assert_eq!(cloned.size, icon.size);
         assert_eq!(cloned.text_color, icon.text_color);
 
@@ -356,7 +363,7 @@ mod tests {
         let rotated = icon.rotate(gpui::radians(std::f32::consts::PI));
         assert_eq!(
             rotated.transformation,
-            Some(Transformation::rotate(gpui::radians(std::f32::consts::PI)))
+            Some(Transformation::rotate(gpui::radians(std::f32::consts::PI)).into())
         );
     }
 
