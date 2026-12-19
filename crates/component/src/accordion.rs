@@ -407,7 +407,7 @@ impl RenderOnce for AccordionItem {
                 .bg(cx.theme().tokens.accordion)
                 .overflow_hidden()
                 .when(!self.last, |this| {
-                    this.border_b_1().border_color(cx.theme().border)
+                    this.border_b_1().border_color(cx.theme().divider)
                 })
                 .text_size(text_size)
                 .refine_style(&self.style),

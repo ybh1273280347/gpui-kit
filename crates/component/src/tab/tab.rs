@@ -1060,7 +1060,7 @@ impl RenderOnce for Tab {
                         .top((height - metrics.top_padding - metrics.separator_height) / 2.)
                         .w(px(1.))
                         .h(metrics.separator_height)
-                        .bg(cx.theme().border),
+                        .bg(cx.theme().divider),
                 )
             })
             .when(has_inline_inner_bg, |this| {

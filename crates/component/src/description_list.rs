@@ -304,7 +304,7 @@ impl RenderOnce for DescriptionList {
                 h_flex()
                     .flex_row_dir(cx)
                     .when(self.bordered && !is_last, |this| {
-                        this.border_b_1().border_color(cx.theme().border)
+                        this.border_b_1().border_color(cx.theme().divider)
                     })
                     .children({
                         items.into_iter().enumerate().map(|(item_ix, item)| {
@@ -342,7 +342,7 @@ impl RenderOnce for DescriptionList {
                                                     .when(self.layout.is_vertical(), |this| {
                                                         this.border_b_1()
                                                     })
-                                                    .border_color(cx.theme().border)
+                                                    .border_color(cx.theme().divider)
                                                     .bg(cx.theme().tokens.description_list_label)
                                                 })
                                                 .map(|this| match label_width {

@@ -20,6 +20,7 @@ pub struct TextViewStyle {
     selection: Hsla,
     code_background: Hsla,
     border: Hsla,
+    divider: Hsla,
     paragraph_gap: Rems,
     heading: Arc<dyn Fn(u8) -> StyleRefinement + Send + Sync + 'static>,
     code_block: StyleRefinement,
@@ -53,6 +54,7 @@ impl PartialEq for TextViewStyle {
             && self.selection == other.selection
             && self.code_background == other.code_background
             && self.border == other.border
+            && self.divider == other.divider
             && (Arc::ptr_eq(&self.heading, &other.heading)
                 || (1..=6).all(|level| (self.heading)(level) == (other.heading)(level)))
             && self.code_block == other.code_block
@@ -98,6 +100,7 @@ impl TextViewStyle {
             selection: colors.selection,
             code_background: colors.accent,
             border: colors.border,
+            divider: colors.divider,
             paragraph_gap: rems(0.75),
             heading: Arc::new(|_| StyleRefinement::default()),
             code_block: StyleRefinement::default(),
@@ -157,9 +160,15 @@ impl TextViewStyle {
         self
     }
 
-    /// Sets the color of borders and horizontal rules.
+    /// Sets the color of container borders.
     pub fn with_border(mut self, color: Hsla) -> Self {
         self.border = color;
+        self
+    }
+
+    /// Sets the color of table dividers and horizontal rules.
+    pub fn with_divider(mut self, color: Hsla) -> Self {
+        self.divider = color;
         self
     }
 
@@ -321,9 +330,14 @@ impl TextViewStyle {
         self.code_background
     }
 
-    /// The color of borders and horizontal rules.
+    /// The color of container borders.
     pub fn border(&self) -> Hsla {
         self.border
+    }
+
+    /// The color of table dividers and horizontal rules.
+    pub fn divider(&self) -> Hsla {
+        self.divider
     }
 
     /// The gap between paragraphs.
@@ -427,6 +441,7 @@ impl TextViewStyle {
             .with_selection(color.opacity(0.25))
             .with_code_background(code_background)
             .with_border(color.opacity(0.2))
+            .with_divider(color.opacity(0.2))
             .with_inline_code(HighlightStyle {
                 background_color: Some(code_background),
                 ..self.inline_code

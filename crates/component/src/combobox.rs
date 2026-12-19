@@ -1118,7 +1118,7 @@ fn render_popup_shell<D: SearchableListDelegate + 'static>(
                 this.child(
                     div()
                         .border_t_1()
-                        .border_color(cx.theme().border)
+                        .border_color(cx.theme().divider)
                         .p_1()
                         .when_some(footer_el, |this, el| this.child(el)),
                 )

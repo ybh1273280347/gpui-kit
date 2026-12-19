@@ -373,7 +373,7 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
             .bg(cx.theme().tokens.popover)
             .border_b_1()
             .rounded(cx.theme().radius.half())
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().divider)
             .child(
                 h_flex()
                     .w_full()

@@ -478,7 +478,7 @@ impl Theme {
                             })
                     }),
             );
-        theme.resizable.handle = Some(self.border);
+        theme.resizable.handle = Some(self.divider);
         theme.resizable.active_handle = Some(self.drag_border);
         theme.plot = gpui_base::PlotTheme::new().with_motion(plot_motion(&self.motion));
         theme.cursor_blink = self.cursor_blink;
@@ -563,6 +563,7 @@ impl Theme {
         colors.destructive = self.danger;
         colors.destructive_foreground = self.danger_foreground;
         colors.border = self.border;
+        colors.divider = self.divider;
         colors.input = self.input;
         colors.ring = self.ring;
         colors.selection = self.selection;
@@ -655,6 +656,7 @@ impl Theme {
         self.danger = colors.destructive;
         self.danger_foreground = colors.destructive_foreground;
         self.border = colors.border;
+        self.divider = colors.divider;
         self.input = colors.input;
         self.ring = colors.ring;
 
@@ -1164,7 +1166,7 @@ mod base_theme_projection_tests {
             base.scrollbar.motion(),
             scrollbar_motion(theme.scrollbar_mode)
         );
-        assert_eq!(base.resizable.handle, Some(theme.border));
+        assert_eq!(base.resizable.handle, Some(theme.divider));
         assert_eq!(base.resizable.active_handle, Some(theme.drag_border));
     }
 

@@ -107,7 +107,7 @@ pub trait TableDelegate: Sized + 'static {
             .items_center()
             .justify_center()
             .border_r_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().divider)
             .child(label.clone())
     }
 

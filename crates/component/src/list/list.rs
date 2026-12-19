@@ -869,7 +869,7 @@ where
                             )
                         })
                         .when(!has_search_input_style, |this| {
-                            this.border_b_1().border_color(cx.theme().border).child(
+                            this.border_b_1().border_color(cx.theme().divider).child(
                                 Input::new(&input)
                                     .with_size(self.options.size)
                                     .prefix(

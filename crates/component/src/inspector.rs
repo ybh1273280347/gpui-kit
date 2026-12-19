@@ -494,7 +494,7 @@ fn render_inspector(
         .size_full()
         .bg(cx.theme().tokens.background)
         .border_l_1()
-        .border_color(cx.theme().border)
+        .border_color(cx.theme().divider)
         .text_color(cx.theme().foreground)
         .child(
             h_flex()

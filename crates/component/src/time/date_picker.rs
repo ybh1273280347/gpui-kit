@@ -664,7 +664,7 @@ impl DatePicker {
             .gap_3()
             .justify_between()
             .border_t_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().divider)
             .child(
                 div()
                     .map(|this| match size {

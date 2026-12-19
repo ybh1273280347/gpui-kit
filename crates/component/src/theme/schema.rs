@@ -127,6 +127,7 @@ pub struct SemanticColorConfig {
     pub destructive: Option<SharedString>,
     pub destructive_foreground: Option<SharedString>,
     pub border: Option<SharedString>,
+    pub divider: Option<SharedString>,
     pub input: Option<SharedString>,
     pub ring: Option<SharedString>,
 }
@@ -214,6 +215,7 @@ impl SemanticThemeConfig {
         apply_color!(destructive);
         apply_color!(destructive_foreground);
         apply_color!(border);
+        apply_color!(divider);
         apply_color!(input);
         apply_color!(ring);
 
@@ -280,6 +282,8 @@ pub struct ThemeConfigColors {
     /// Default border color
     #[serde(rename = "border")]
     pub border: Option<SharedString>,
+    /// Lines separating content within a surface.
+    pub divider: Option<SharedString>,
     /// Default Button background color.
     #[serde(rename = "button.background")]
     pub button: Option<SharedString>,
@@ -792,6 +796,7 @@ impl ThemeColor {
         );
 
         apply_color!(border);
+        apply_color!(divider, fallback = self.border);
         apply_color!(foreground);
         apply_color!(input, fallback = self.border);
         apply_background_color!(muted);
@@ -1003,7 +1008,7 @@ impl ThemeColor {
         );
         apply_background_color!(sidebar_accent, fallback = tokens.accent);
         apply_color!(sidebar_accent_foreground, fallback = self.accent_foreground);
-        apply_color!(sidebar_border, fallback = self.border);
+        apply_color!(sidebar_border, fallback = self.divider);
         apply_color!(sidebar_foreground, fallback = self.foreground);
         apply_background_color!(sidebar_primary, fallback = tokens.primary);
         apply_color!(
@@ -1030,9 +1035,9 @@ impl ThemeColor {
         apply_background_color!(table_foot, fallback = tokens.list_head);
         apply_color!(table_foot_foreground, fallback = self.muted_foreground);
         apply_background_color!(table_hover, fallback = tokens.list_hover);
-        apply_color!(table_row_border, fallback = self.border);
+        apply_color!(table_row_border, fallback = self.divider);
         apply_background_color!(title_bar, fallback = tokens.background);
-        apply_color!(title_bar_border, fallback = self.border);
+        apply_color!(title_bar_border, fallback = self.divider);
         apply_background_color!(status_bar, fallback = tokens.title_bar);
         apply_color!(status_bar_border, fallback = self.title_bar_border);
         apply_background_color!(overlay);

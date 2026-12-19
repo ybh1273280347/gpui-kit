@@ -226,7 +226,7 @@ impl RenderOnce for Marker {
                 MarkerAlignment::End => this.justify_flex_end().text_end(cx),
             })
             .when(variant == MarkerVariant::Border, |this| {
-                this.border_b_1().border_color(tokens.colors.border).pb_2()
+                this.border_b_1().border_color(tokens.colors.divider).pb_2()
             })
             .when(
                 variant == MarkerVariant::Separator && alignment != MarkerAlignment::Start,
@@ -237,7 +237,7 @@ impl RenderOnce for Marker {
                             .min_w_0()
                             .h(px(1.))
                             .me(rems(0.25), cx)
-                            .bg(tokens.colors.border)
+                            .bg(tokens.colors.divider)
                             .refine_style(&separator_style),
                     )
                 },
@@ -256,7 +256,7 @@ impl RenderOnce for Marker {
                             .min_w_0()
                             .h(px(1.))
                             .ms(rems(0.25), cx)
-                            .bg(tokens.colors.border)
+                            .bg(tokens.colors.divider)
                             .refine_style(&separator_style),
                     )
                 },

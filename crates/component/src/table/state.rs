@@ -2142,7 +2142,7 @@ where
                     .h_full()
                     .justify_center()
                     .bg(cx.theme().table_row_border)
-                    .group_hover(group_id, |this| this.bg(cx.theme().border).h_full())
+                    .group_hover(group_id, |this| this.bg(cx.theme().divider).h_full())
                     .w(px(1.)),
             )
             .into_any_element()
@@ -2268,7 +2268,7 @@ where
                 .bottom_0()
                 .w_0()
                 .flex_shrink_0()
-                .border_color(cx.theme().border)
+                .border_color(cx.theme().divider)
                 .map(|this| match side {
                     ColumnFixed::Left => this.right_0().border_r_1(),
                     ColumnFixed::Right => this.left_0().border_l_1(),
@@ -2689,7 +2689,7 @@ where
                                 .min_w_full()
                                 .h(header_row_height)
                                 .border_b_1()
-                                .border_color(cx.theme().border)
+                                .border_color(cx.theme().divider)
                                 .map(|this| {
                                     if is_leaf_row {
                                         // Leaf row: apply the spacer virtualization pattern.
@@ -2838,7 +2838,7 @@ where
                             .min_w_full()
                             .h(header_row_height)
                             .border_b_1()
-                            .border_color(cx.theme().border)
+                            .border_color(cx.theme().divider)
                             .children(row_cells.iter().filter_map(|cell| {
                                 if !cell.is_leaf || !cols.contains(&cell.start_leaf_col_ix) {
                                     return None;

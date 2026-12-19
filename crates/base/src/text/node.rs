@@ -4642,7 +4642,7 @@ impl BlockNode {
                 .flex_basis(px(0.))
                 .flex_grow(grow)
                 .flex_shrink(0.)
-                .border_color(style.border())
+                .border_color(style.divider())
                 .refine_style(&slack_style)
         };
 
@@ -4716,7 +4716,7 @@ impl BlockNode {
                     .id(("row", row_ix))
                     .w_full()
                     .when(row_ix < row_count - 1, |this| this.border_b_1())
-                    .border_color(style.border())
+                    .border_color(style.divider())
                     .flex()
                     .flex_row()
                     // The first row is the header, as everywhere else that
@@ -5020,7 +5020,7 @@ impl BlockNode {
                 div()
                     .pt(top)
                     .when(!options.is_last, |this| this.pb(space))
-                    .child(div().bg(node_cx.style.border()).h(px(1.)))
+                    .child(div().bg(node_cx.style.divider()).h(px(1.)))
                     .into_any_element()
             }
             BlockNode::Break { .. } => div().into_any_element(),

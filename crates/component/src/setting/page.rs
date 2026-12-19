@@ -308,7 +308,7 @@ impl SettingPage {
                     .p_4()
                     .gap_3()
                     .border_b_1()
-                    .border_color(cx.theme().border)
+                    .border_color(cx.theme().divider)
                     .refine_style(&self.header_style)
                     .child(
                         h_flex()

@@ -1509,7 +1509,7 @@ fn file_header_bar(
 ) -> Stateful<Div> {
     let document = &code.files[file];
     let foreground = cx.theme().muted_foreground;
-    let border = cx.theme().border;
+    let border = cx.theme().divider;
     let collapsed = placement.collapsed;
     let content = if let Some(render) = &code.header.content {
         render(document, window, cx)
@@ -1784,7 +1784,7 @@ fn render_cell(
         .min_w_0()
         .flex_shrink_0()
         .when(side == DiffSide::Original, |this| {
-            this.border_r_1().border_color(cx.theme().border)
+            this.border_r_1().border_color(cx.theme().divider)
         })
         .when(ix.is_none(), |this| {
             this.bg(cx.theme().muted.opacity(0.3))
@@ -2392,7 +2392,7 @@ fn annotation_elements(
                 .py_3()
                 .border_t_1()
                 .border_b_1()
-                .border_color(cx.theme().border)
+                .border_color(cx.theme().divider)
                 .bg(cx.theme().muted.opacity(0.18))
                 .child(render(annotation, window, cx))
                 .into_any_element()

@@ -35,6 +35,7 @@ pub struct ColorTokens {
     pub destructive: Hsla,
     pub destructive_foreground: Hsla,
     pub border: Hsla,
+    pub divider: Hsla,
     pub input: Hsla,
     pub ring: Hsla,
     /// Background painted behind selected text.
@@ -71,6 +72,7 @@ impl ColorTokens {
             destructive: hsla(0., 0.842, 0.602, 1.),
             destructive_foreground: hsla(0., 0., 0.98, 1.),
             border: hsla(0., 0., 0.898, 1.),
+            divider: hsla(0., 0., 0.898, 1.),
             input: hsla(0., 0., 0.898, 1.),
             ring: hsla(0., 0., 0.639, 1.),
             selection: Hsla::from(rgba(0x55a0fc4d)),
@@ -95,6 +97,7 @@ impl ColorTokens {
             destructive: hsla(0., 0.906, 0.708, 1.),
             destructive_foreground: hsla(0., 0.722, 0.506, 1.),
             border: hsla(0., 0., 0.149, 1.),
+            divider: hsla(0., 0., 0.149, 1.),
             input: hsla(0., 0., 47. / 255., 1.),
             ring: hsla(0., 0., 0.451, 1.),
             selection: Hsla::from(rgba(0x1d4ed84d)),

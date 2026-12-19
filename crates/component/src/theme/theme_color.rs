@@ -69,6 +69,8 @@ pub struct ThemeColor {
     pub background: Hsla,
     /// Default border color
     pub border: Hsla,
+    /// Lines separating content within a surface.
+    pub divider: Hsla,
     /// Default Button background color.
     pub button: Hsla,
     /// Default Button active background color.
@@ -412,6 +414,7 @@ define_theme_tokens! {
     accordion,
     background,
     border,
+    divider,
     button,
     button_active,
     button_foreground,
